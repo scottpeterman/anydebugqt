@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `69 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `74 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -41,6 +41,7 @@ ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests project_screenshot
 ANYDEBUG_SHOT=/tmp/readme ./build/anydebug_tests readme_screenshots
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests panel_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests evaluate_screenshot
+ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests view_value_screenshot
 ```
 
 These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark), and from `panel_screenshot` `/tmp/shot-panel.png` and `-panel-dark.png` (a terminal tab in front, in each appearance). The last one writes the README's `/tmp/readme-light.png` and `/tmp/readme-dark.png`: `tests/fixtures/netdemo/inventory.py` paused on the third pass through its loop. Under Xvfb with `QT_QPA_PLATFORM=xcb` the fonts render as on a desktop; copy the two files to `screenshots/anydebugqt-light.png` and `-dark.png`.

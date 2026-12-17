@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `47 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `49 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -40,7 +40,7 @@ ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests uncaught
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests project_screenshot
 ```
 
-These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, and `/tmp/shot-project.png` (a project open, with the tree following the tab).
+These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark).
 
 ## 4. Traps
 

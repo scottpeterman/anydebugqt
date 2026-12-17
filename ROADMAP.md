@@ -86,7 +86,7 @@ Tests: the panel's tabs (Console can't be closed, the log tab follows the option
 | Inline values | `app: <PyQt6...QApplication object>` written after the line in the editor | `variables` of the current frame | Needs end-of-line decorations in `EditorWidget`. This is the larger anyeditqt change. |
 | View long values (done) | "View as..." opens a long string or repr in its own window | `evaluate` (context `clipboard`) | Right-click → View Value. The text is built by Python and returned as base64, because the variables view and debugpy's `clipboard` context both shorten (`58, ...]`): a str as text and as its repr, anything else `pprint.pformat` (to the window's width, `compact=True`) and as its repr. Capped at 2,000,000 characters. Wrapped, scrollable, Copy; one window per value, not modal. |
 
-## Phase 4: Language server
+## Phase 4: Language server (in progress)
 
 `jedi-language-server` (Jedi behind the Language Server Protocol) under the project's interpreter, over stdio, started the way `debugpy.adapter` is. Running it in the project's venv is what makes completion know the venv's packages. Installed with pip like debugpy; without it the editor still works and says what to install. The editor side speaks only LSP, so a different server (basedpyright for types, `ruff server` for lint) can sit beside or replace it later.
 
@@ -94,14 +94,18 @@ LSP uses the same `Content-Length` framing over stdio as DAP. Factor that out of
 
 | Feature | PyCharm | LSP | Notes |
 |---|---|---|---|
-| Document sync | n/a | `didOpen`, `didChange` (incremental), `didSave`, `didClose` | anyeditqt's core already reports edits as range deltas, which map onto incremental changes. Positions: LSP counts columns in UTF-16 units by default; negotiate `positionEncodings` (LSP 3.17) or convert, or every non-ASCII line puts diagnostics in the wrong column. |
-| Diagnostics | Inspection highlighting | `publishDiagnostics` | Squiggles under the range, the message on hover, and a count in the status bar. jedi-language-server reports syntax errors; undefined names and unused imports need a linter server such as `ruff server` as well. |
+| Document sync (done) | n/a | `didOpen`, `didChange` (incremental), `didSave`, `didClose` | anyeditqt's core already reports edits as range deltas, which map onto incremental changes. Positions: LSP counts columns in UTF-16 units by default; negotiate `positionEncodings` (LSP 3.17) or convert, or every non-ASCII line puts diagnostics in the wrong column. |
+| Diagnostics (done, without squiggles) | Inspection highlighting | `publishDiagnostics` | Squiggles under the range, the message on hover, and a count in the status bar. jedi-language-server reports syntax errors; undefined names and unused imports need a linter server such as `ruff server` as well. |
 | Completion | Ctrl+Space, and as you type | `completion`, `completionItem/resolve` | A popup at the caret, with the item's kind and its signature or doc. |
 | Hover and signature help | Quick Documentation, Parameter Info | `hover`, `signatureHelp` | Uses Phase 3's hover signal. While paused, hovering a name shows its value (DAP); otherwise its documentation (LSP). |
-| Go to definition, find references | Cmd+B, Find Usages | `definition`, `references` | Opens the target with `openPath`, including into the venv's `site-packages`. |
+| Go to definition, find references (done) | Cmd+B, Find Usages | `definition`, `references` | Opens the target with `openPath`, including into the venv's `site-packages`. |
 | Rename, format | Shift+F6, Reformat Code | `rename`, `formatting` | Later. |
 
-Needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (or the caret's screen rectangle, for the host to place its own), underline decorations for diagnostic ranges, the hover signal (shared with Phase 3), and Cmd/Ctrl+click on a word. As anyeditqt PRs, like PR #3.
+Built so far without any anyeditqt change. The editor already offers what most of this needs: a `Document` listener for every edit (an `aced::Delta`, which maps straight onto an incremental `contentChange`), `positionForPoint()` for Cmd+click and tooltips, the caret's rectangle through `inputMethodQuery(Qt::ImCursorRectangle)` to place a popup, and row highlights. jedi-language-server agrees to UTF-8 positions, which are aced's own byte columns, so nothing is converted; a server that only speaks UTF-16 gets whole documents and converted positions. Diagnostics tint their row (red for errors, amber for warnings) with the message on hover and in a Problems tab; underlining the exact range is the one piece still waiting on anyeditqt. Navigate → Back keeps 100 places. The server starts with the first Python file or the project, restarts when the Python box changes, and Navigate → Restart Language Server does it by hand; with Log Debugger Traffic on, its messages go to the Debugger Log too. jedi-language-server has no `__main__`, so it runs as `python -c "...cli()"`.
+
+Next: hover documentation (an event filter on the viewport, as the diagnostic tooltips use) and completion (a popup at the caret rectangle, inserted through an input-method commit so it is one undo step), then signature help.
+
+Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (or the caret's screen rectangle, for the host to place its own), underline decorations for diagnostic ranges, the hover signal (shared with Phase 3), and Cmd/Ctrl+click on a word. As anyeditqt PRs, like PR #3.
 
 ## Phase 5: Breakpoints
 

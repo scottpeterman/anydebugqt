@@ -122,6 +122,10 @@ add_library(anydebug_lib STATIC
     src/evaluatedialog.cpp
     src/evaluatedialog.h
     src/valueviewer.cpp
+    src/lspclient.cpp
+    src/lspclient.h
+    src/languageservice.cpp
+    src/languageservice.h
     src/valueviewer.h
     src/terminaltab.cpp
     src/terminaltab.h
@@ -194,6 +198,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_settings.cpp
         tests/test_evaluate.cpp
         tests/test_variablemenu.cpp
+        tests/test_language.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

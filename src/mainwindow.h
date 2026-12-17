@@ -24,6 +24,7 @@
 #include "acedqt/palette.h"
 #include "appearance.h"
 #include "appsettings.h"
+#include "evaluatedialog.h"
 #include "debugsession.h"
 #include "project.h"
 #include "terminaltab.h"
@@ -123,6 +124,17 @@ public:
     // The terminals, and the Console, Debugger log and REPL line with them.
     QFont terminalFont() const;
     void applyFonts();
+
+    // Debug > Evaluate Expression. Opens the dialog (or brings it forward)
+    // with the editor's selection, or the dotted name under the caret, in the
+    // field. Null when not paused.
+    EvaluateDialog *openEvaluate();
+    EvaluateDialog *evaluateDialog() const { return evalDialog_; }
+    void evaluateInDialog(const QString &expression);
+    // The expression at `column` (a UTF-8 byte offset, as aced counts) of
+    // `line`: the dotted name the caret is in or just after, such as
+    // "self.conn.host". Empty when there is none.
+    static QString expressionAt(const std::string &line, int column);
     int currentFrameId() const { return currentFrameId_; }
 
 protected:
@@ -237,6 +249,7 @@ private:
     QAction *intoAct_ = nullptr;
     QAction *outAct_ = nullptr;
     QAction *bpAct_ = nullptr;
+    QAction *evalAct_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;
 
@@ -251,6 +264,8 @@ private:
     // adding a watch does not cancel the Locals that are still loading.
     int varsGen_ = 0;
     int watchGen_ = 0;
+    int evalGen_ = 0;  // the Evaluate dialog's result tree
+    QPointer<EvaluateDialog> evalDialog_;
 
     // Execution decorations currently placed, so they can be taken down.
     struct Decoration {

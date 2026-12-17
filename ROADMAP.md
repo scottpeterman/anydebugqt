@@ -76,8 +76,8 @@ Tests: the panel's tabs (Console can't be closed, the log tab follows the option
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
-| Evaluate Expression dialog | Option+F8 opens a modal with an expression field, a result tree and history | `evaluate` (context `repl`) | The result tree reuses the variables model, expanding lazily. Keep a history of expressions, and support Add to Watches (Shift+Cmd+Enter in PyCharm). |
-| Evaluate selected text | Selecting text in the editor and pressing Option+F8 pre-fills the dialog | `evaluate` | Use the editor selection, or the word under the caret if nothing is selected. |
+| Evaluate Expression dialog (done) | Option+F8 opens a modal with an expression field, a result tree and history | `evaluate` (context `repl`) | The result tree reuses the variables model, expanding lazily. Keep a history of expressions, and support Add to Watches (Shift+Cmd+Enter in PyCharm). Built non-modal, as PyCharm's actually is: stepping works with it open, and a step clears the result, whose references end with the pause. History: 50 entries, app-wide. |
+| Evaluate selected text (done) | Selecting text in the editor and pressing Option+F8 pre-fills the dialog | `evaluate` | Use the editor selection, or the word under the caret if nothing is selected. The word is the dotted name the caret is in or just after: `self.conn.host` from a caret on `host`. |
 | Variables context menu | Right-click: Evaluate Expression, Set Value, Copy Value, Copy Name, Add to Watches, Inspect | `evaluate`, `setVariable`, `evaluate` (context `clipboard`) | Evaluate pre-fills the dialog with the item's `evaluateName`. Copy Value uses the `clipboard` context, which debugpy supports, so long values are copied whole rather than cut short. |
 | Set Value | F2 on a variable, edited in place | `setVariable` (or `setExpression` for a watch) | After setting, refresh the scope, since other values may depend on the one changed. |
 | Evaluate / add watch bar | A field above Variables: Enter evaluates, Shift+Cmd+Enter adds a watch | `evaluate` | Replaces the separate Watch input line. |

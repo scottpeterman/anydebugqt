@@ -38,6 +38,11 @@ struct AssistProject {
         w->show();
         if (!w->openProject(dir.path())) return;
         w->pythonField()->setText(testPython());
+        // The project opened with the default interpreter; the box set after
+        // it does not restart the server the way typing in it does, so restart
+        // it here. Without this the server ran under whatever python3 is on
+        // PATH, which only worked where that one had jedi-language-server too.
+        w->restartLanguageServer();
         main = w->openPath(dir.filePath("main.py"));
         ca = w->codeAssist();
         ca->setAutoPopup(0, 0);  // off unless a case turns it on

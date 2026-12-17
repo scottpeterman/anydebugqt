@@ -25,6 +25,7 @@
 #include "appearance.h"
 #include "appsettings.h"
 #include "evaluatedialog.h"
+#include "valueviewer.h"
 #include "debugsession.h"
 #include "project.h"
 #include "terminaltab.h"
@@ -128,13 +129,25 @@ public:
     // Debug > Evaluate Expression. Opens the dialog (or brings it forward)
     // with the editor's selection, or the dotted name under the caret, in the
     // field. Null when not paused.
-    EvaluateDialog *openEvaluate();
+    // With `expression`, the dialog opens on it and evaluates it at once:
+    // Evaluate Expression from a variable's context menu, or from an item of
+    // the dialog's own result, which re-centres the dialog there.
+    EvaluateDialog *openEvaluate(const QString &expression = QString());
     EvaluateDialog *evaluateDialog() const { return evalDialog_; }
     void evaluateInDialog(const QString &expression);
     // The expression at `column` (a UTF-8 byte offset, as aced counts) of
     // `line`: the dotted name the caret is in or just after, such as
     // "self.conn.host". Empty when there is none.
     static QString expressionAt(const std::string &line, int column);
+
+    // View Value: the item's whole value in its own window, fetched with the
+    // "clipboard" context so it is not cut short. Null if the item has no
+    // value to show.
+    ValueViewer *viewValue(QTreeWidgetItem *item);
+    // What evaluates to the item: its evaluateName from the adapter, or a
+    // watch's or the dialog result's own expression. Empty for groups such as
+    // "special variables".
+    QString expressionOf(QTreeWidgetItem *item) const;
     int currentFrameId() const { return currentFrameId_; }
 
 protected:
@@ -185,6 +198,8 @@ private:
     void setLazyChildren(QTreeWidgetItem *item, int ref);
     void fillChildren(QTreeWidgetItem *item);
     void addVariableItems(QTreeWidgetItem *parent, const QVector<DebugSession::Variable> &vars);
+    // Right-click in Variables, Watch or the Evaluate dialog's result.
+    void showVariableMenu(QTreeWidget *tree, const QPoint &pos);
 
     void appendConsole(const QString &text, bool isError);
     void appendLog(const QString &text);

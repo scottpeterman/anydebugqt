@@ -16,6 +16,8 @@
 #include <QLineEdit>
 #include <QComboBox>
 #include <QListWidget>
+#include <QClipboard>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -31,6 +33,9 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <memory>
+#include <optional>
 
 #include "aced/document.h"
 #include "aced/grammar.h"
@@ -51,6 +56,7 @@ namespace {
 constexpr int kRefRole = Qt::UserRole + 1;
 constexpr int kLoadedRole = Qt::UserRole + 2;
 constexpr int kFrameRole = Qt::UserRole + 3;
+constexpr int kExprRole = Qt::UserRole + 4;  // evaluateName, or the expression
 const char *kPlaceholder = "\u2026";  // the dummy child that makes an item expandable
 
 bool rowHas(const EditorWidget *ed, LM kind, int row) {
@@ -355,6 +361,9 @@ void MainWindow::buildDocks() {
     vars_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     vars_->setUniformRowHeights(true);
     connect(vars_, &QTreeWidget::itemExpanded, this, &MainWindow::fillChildren);
+    vars_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(vars_, &QTreeWidget::customContextMenuRequested, this,
+            [this](const QPoint &p) { showVariableMenu(vars_, p); });
 
     auto *watchBox = new QWidget(this);
     auto *wl = new QVBoxLayout(watchBox);
@@ -367,6 +376,9 @@ void MainWindow::buildDocks() {
     watch_->header()->setStretchLastSection(false);
     watch_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     connect(watch_, &QTreeWidget::itemExpanded, this, &MainWindow::fillChildren);
+    watch_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(watch_, &QTreeWidget::customContextMenuRequested, this,
+            [this](const QPoint &p) { showVariableMenu(watch_, p); });
     connect(watch_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
         if (col == 0 && !it->parent()) evaluateWatch(it);
     });
@@ -1236,6 +1248,7 @@ void MainWindow::addVariableItems(QTreeWidgetItem *parent,
     for (const auto &v : vars) {
         auto *child = new QTreeWidgetItem(parent, QStringList{v.name, v.value, v.type});
         child->setToolTip(1, v.value);
+        child->setData(0, kExprRole, v.evaluateName);
         setLazyChildren(child, v.ref);
     }
 }
@@ -1481,7 +1494,7 @@ QString MainWindow::expressionAt(const std::string &line, int column) {
     return QString::fromUtf8(line.data() + start, end - start);
 }
 
-EvaluateDialog *MainWindow::openEvaluate() {
+EvaluateDialog *MainWindow::openEvaluate(const QString &expression) {
     if (session_.state() != DebugSession::State::Stopped) {
         statusBar()->showMessage(tr("Evaluate needs a paused program"), 4000);
         return nullptr;
@@ -1490,8 +1503,11 @@ EvaluateDialog *MainWindow::openEvaluate() {
         evalDialog_ = new EvaluateDialog(this);
         evalDialog_->setHistory(QSettings("anydebugqt", "anydebugqt")
                                     .value("evaluateHistory").toStringList());
-        connect(evalDialog_->resultTree(), &QTreeWidget::itemExpanded, this,
-                &MainWindow::fillChildren);
+        QTreeWidget *rt = evalDialog_->resultTree();
+        connect(rt, &QTreeWidget::itemExpanded, this, &MainWindow::fillChildren);
+        rt->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(rt, &QTreeWidget::customContextMenuRequested, this,
+                [this, rt](const QPoint &p) { showVariableMenu(rt, p); });
         connect(evalDialog_, &EvaluateDialog::evaluateRequested, this,
                 &MainWindow::evaluateInDialog);
         connect(evalDialog_, &EvaluateDialog::addWatchRequested, this, [this](const QString &e) {
@@ -1499,6 +1515,14 @@ EvaluateDialog *MainWindow::openEvaluate() {
             addWatch(e);
             statusBar()->showMessage(tr("Added to Watches: %1").arg(e), 4000);
         });
+    }
+    if (!expression.trimmed().isEmpty()) {
+        evalDialog_->setExpression(expression.trimmed());
+        evalDialog_->show();
+        evalDialog_->raise();
+        evalDialog_->activateWindow();
+        evaluateInDialog(expression);
+        return evalDialog_;
     }
     QString prefill;
     if (EditorWidget *ed = currentEditor()) {
@@ -1530,6 +1554,7 @@ void MainWindow::evaluateInDialog(const QString &expression) {
     ++evalGen_;
     tree->clear();
     auto *item = new QTreeWidgetItem(tree, QStringList{e});
+    item->setData(0, kExprRole, e);
     if (session_.state() != DebugSession::State::Stopped) {
         item->setText(1, tr("not paused"));
         return;
@@ -1553,6 +1578,147 @@ void MainWindow::evaluateInDialog(const QString &expression) {
         // Opened one level, as PyCharm shows a result; itemExpanded loads it.
         if (r.ok && r.ref > 0) item->setExpanded(true);
     });
+}
+
+// --- variable context menu and View Value ----------------------------------
+
+QString MainWindow::expressionOf(QTreeWidgetItem *item) const {
+    if (!item) return QString();
+    // A watch's own row is its expression; it is edited in place, so the
+    // text is the truth rather than anything stored when it was added.
+    if (item->treeWidget() == watch_ && !item->parent()) return item->text(0).trimmed();
+    return item->data(0, kExprRole).toString();
+}
+
+void MainWindow::showVariableMenu(QTreeWidget *tree, const QPoint &pos) {
+    QTreeWidgetItem *item = tree->itemAt(pos);
+    if (!item || item->text(0) == QString::fromUtf8(kPlaceholder)) return;
+    const QString expr = expressionOf(item);
+    const bool paused = session_.state() == DebugSession::State::Stopped;
+    const bool inDialog = evalDialog_ && tree == evalDialog_->resultTree();
+
+    QMenu menu(tree);
+    QAction *eval = menu.addAction(inDialog ? tr("Evaluate Here") : tr("Evaluate Expression..."));
+    eval->setObjectName("menuEvaluate");
+    eval->setEnabled(paused && !expr.isEmpty());
+    eval->setToolTip(expr);
+    connect(eval, &QAction::triggered, this, [this, expr] { openEvaluate(expr); });
+
+    QAction *view = menu.addAction(tr("View Value"));
+    view->setObjectName("menuViewValue");
+    view->setEnabled(!item->text(1).isEmpty() || (paused && !expr.isEmpty()));
+    connect(view, &QAction::triggered, this, [this, item] { viewValue(item); });
+
+    menu.addSeparator();
+    QAction *copyValue = menu.addAction(tr("Copy Value"));
+    copyValue->setEnabled(!item->text(1).isEmpty());
+    connect(copyValue, &QAction::triggered, this, [this, item, expr] {
+        // Whole, through the clipboard context, when it can be evaluated.
+        if (session_.state() == DebugSession::State::Stopped && !expr.isEmpty()) {
+            session_.evaluate(expr, currentFrameId_, "clipboard", [](DebugSession::EvalResult r) {
+                if (r.ok) QApplication::clipboard()->setText(r.result);
+            });
+        } else {
+            QApplication::clipboard()->setText(item->text(1));
+        }
+    });
+    QAction *copyName = menu.addAction(tr("Copy Name"));
+    connect(copyName, &QAction::triggered, this, [item, expr] {
+        QApplication::clipboard()->setText(expr.isEmpty() ? item->text(0) : expr);
+    });
+    if (tree != watch_ || item->parent()) {
+        QAction *watch = menu.addAction(tr("Add to Watches"));
+        watch->setObjectName("menuAddWatch");
+        watch->setEnabled(!expr.isEmpty());
+        connect(watch, &QAction::triggered, this, [this, expr] { addWatch(expr); });
+    }
+    menu.exec(tree->viewport()->mapToGlobal(pos));
+}
+
+namespace {
+
+// Python that turns the string `py` evaluates to into base64. Its repr is
+// plain ASCII with nothing to escape and nothing for debugpy to shorten, so
+// the text comes back whole and exactly as it is. Capped, so one enormous
+// object cannot stall the adapter.
+constexpr int kViewMax = 2000000;
+QString base64Of(const QString &py) {
+    return QStringLiteral("__import__('base64').b64encode((%1)[:%2]"
+                          ".encode('utf-8', 'surrogatepass')).decode('ascii')")
+        .arg(py)
+        .arg(kViewMax + 1);
+}
+
+// The answer to base64Of(), decoded; empty optional if it is not one.
+std::optional<QString> fromBase64Result(const DebugSession::EvalResult &r) {
+    if (!r.ok) return std::nullopt;
+    QString s = r.result.trimmed();
+    if (s.size() >= 2 && (s.front() == '\'' || s.front() == '"')) s = s.mid(1, s.size() - 2);
+    const auto bytes =
+        QByteArray::fromBase64Encoding(s.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    if (!bytes) return std::nullopt;
+    QString out = QString::fromUtf8(*bytes);
+    if (out.size() > kViewMax)
+        out = out.left(kViewMax) +
+              QCoreApplication::translate("MainWindow", "\n\n[cut at %L1 characters]").arg(kViewMax);
+    return out;
+}
+
+}  // namespace
+
+ValueViewer *MainWindow::viewValue(QTreeWidgetItem *item) {
+    if (!item) return nullptr;
+    const QString expr = expressionOf(item);
+    const QString shown = item->text(1);
+    const bool isStr = item->text(2) == QLatin1String("str");
+    const QString name = expr.isEmpty() ? item->text(0) : expr;
+    const bool canEval = session_.state() == DebugSession::State::Stopped && !expr.isEmpty();
+    if (!canEval && shown.isEmpty()) return nullptr;
+    auto *v = new ValueViewer(name, this);
+    v->setFont(terminalFont());
+    v->show();
+    if (!canEval) {
+        v->setValue(shown);
+        return v;
+    }
+    // Built by Python, not taken from the variables view or debugpy's
+    // clipboard context: both shorten long values ("58, ...]"), which is the
+    // case this window is for. A str is shown as text (its line breaks as
+    // line breaks) and as its repr; anything else pretty-printed, nested
+    // dicts indented, and as its repr. The expression is evaluated again,
+    // so a call in it runs again, as in PyCharm.
+    const QString x = QStringLiteral("(%1)").arg(expr);
+    // Pretty-printed to the window's width in characters, so its lines are
+    // not wrapped a second time by the view.
+    const int cols = std::max(40, (v->width() - 48) /
+                                      std::max(1, QFontMetrics(v->view()->font()).horizontalAdvance('x')) - 4);
+    const QString first = isStr ? x
+                                : QStringLiteral("__import__('pprint').pformat(%1, width=%2, "
+                                                 "compact=True, sort_dicts=False)")
+                                      .arg(x)
+                                      .arg(cols);
+    const QString label = isStr ? tr("Show as text") : tr("Pretty-print");
+    QPointer<ValueViewer> guard(v);
+    const int frame = currentFrameId_;
+    auto parts = std::make_shared<std::pair<std::optional<QString>, std::optional<QString>>>();
+    auto done = std::make_shared<int>(0);
+    const auto finish = [guard, parts, done, shown, label] {
+        if (!guard || ++*done < 2) return;
+        const QString repr = parts->second.value_or(shown);
+        if (parts->first) guard->setValues(*parts->first, repr, label);
+        else guard->setValue(repr);
+    };
+    session_.evaluate(base64Of(first), frame, "clipboard",
+                      [parts, finish](DebugSession::EvalResult r) {
+                          parts->first = fromBase64Result(r);
+                          finish();
+                      });
+    session_.evaluate(base64Of(QStringLiteral("repr(%1)").arg(x)), frame, "clipboard",
+                      [parts, finish](DebugSession::EvalResult r) {
+                          parts->second = fromBase64Result(r);
+                          finish();
+                      });
+    return v;
 }
 
 void MainWindow::runRepl() {

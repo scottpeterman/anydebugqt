@@ -24,6 +24,7 @@
 #include "acedqt/palette.h"
 #include "appearance.h"
 #include "appsettings.h"
+#include "codeassist.h"
 #include "evaluatedialog.h"
 #include "languageservice.h"
 #include "valueviewer.h"
@@ -157,6 +158,7 @@ public:
     bool navigateBack();
     QTreeWidget *problemsView() const { return problems_; }
     QTreeWidget *referencesView() const { return refs_; }
+    CodeAssist *codeAssist() const { return assist_; }
 
     // View Value: the item's whole value in its own window, fetched with the
     // "clipboard" context so it is not cut short. Null if the item has no
@@ -243,6 +245,7 @@ private:
     DebugSession session_;
     AppSettings settings_;
     LanguageService lang_;
+    CodeAssist *assist_ = nullptr;  // completion, signature help, hover
     QLabel *lspLabel_ = nullptr;
     QTreeWidget *problems_ = nullptr;
     QTreeWidget *refs_ = nullptr;

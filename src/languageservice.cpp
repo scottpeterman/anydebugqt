@@ -279,6 +279,139 @@ void LanguageService::positionRequest(const QString &method, EditorWidget *ed, a
     });
 }
 
+LanguageService::Doc *LanguageService::readyDoc(EditorWidget *ed) {
+    auto it = docs_.find(ed);
+    if (it == docs_.end() || !it->opened || !isReady()) return nullptr;
+    flush();
+    return &*it;
+}
+
+void LanguageService::hover(EditorWidget *ed, aced::Position at,
+                            std::function<void(const QString &, bool)> done) {
+    Doc *d = readyDoc(ed);
+    if (!d) {
+        done(QString(), false);
+        return;
+    }
+    client_.request("textDocument/hover", textPosition(*d, at),
+                    [done](const QJsonValue &result, const QJsonObject &error) {
+        if (!error.isEmpty() || !result.isObject()) {
+            done(QString(), false);
+            return;
+        }
+        // MarkupContent, a MarkedString, or an array of MarkedStrings.
+        const QJsonValue c = result.toObject().value("contents");
+        if (c.isObject()) {
+            const QJsonObject o = c.toObject();
+            if (o.contains("kind")) {
+                done(o.value("value").toString(), o.value("kind").toString() == "markdown");
+                return;
+            }
+            done(QStringLiteral("```%1\n%2\n```").arg(o.value("language").toString(),
+                                                       o.value("value").toString()),
+                 true);
+            return;
+        }
+        if (c.isString()) {
+            done(c.toString(), true);
+            return;
+        }
+        QStringList parts;
+        for (const QJsonValue &v : c.toArray())
+            parts << (v.isString() ? v.toString()
+                                   : QStringLiteral("```%1\n%2\n```")
+                                         .arg(v.toObject().value("language").toString(),
+                                              v.toObject().value("value").toString()));
+        done(parts.join("\n\n"), true);
+    });
+}
+
+void LanguageService::completion(
+    EditorWidget *ed, aced::Position at, const QString &trigger,
+    std::function<void(const QVector<CompletionItem> &, bool)> done) {
+    Doc *d = readyDoc(ed);
+    if (!d) {
+        done({}, false);
+        return;
+    }
+    QJsonObject params = textPosition(*d, at);
+    params.insert("context", trigger.isEmpty()
+                                 ? QJsonObject{{"triggerKind", 1}}
+                                 : QJsonObject{{"triggerKind", 2}, {"triggerCharacter", trigger}});
+    client_.request("textDocument/completion", params,
+                    [done](const QJsonValue &result, const QJsonObject &error) {
+        if (!error.isEmpty()) {
+            done({}, false);
+            return;
+        }
+        // CompletionItem[] or CompletionList.
+        QJsonArray items;
+        bool incomplete = false;
+        if (result.isArray()) {
+            items = result.toArray();
+        } else if (result.isObject()) {
+            items = result.toObject().value("items").toArray();
+            incomplete = result.toObject().value("isIncomplete").toBool();
+        }
+        QVector<CompletionItem> out;
+        out.reserve(items.size());
+        for (const QJsonValue &v : std::as_const(items)) {
+            const QJsonObject o = v.toObject();
+            CompletionItem c;
+            c.label = o.value("label").toString();
+            const QJsonObject edit = o.value("textEdit").toObject();
+            c.insertText = !edit.isEmpty() ? edit.value("newText").toString()
+                                           : o.value("insertText").toString(c.label);
+            c.filterText = o.value("filterText").toString(c.label);
+            c.sortText = o.value("sortText").toString(c.label);
+            c.detail = o.value("detail").toString();
+            c.kind = o.value("kind").toInt();
+            if (!c.label.isEmpty()) out.push_back(c);
+        }
+        done(out, incomplete);
+    });
+}
+
+void LanguageService::signatureHelp(EditorWidget *ed, aced::Position at,
+                                    std::function<void(const Signature &)> done) {
+    Doc *d = readyDoc(ed);
+    if (!d) {
+        done({});
+        return;
+    }
+    client_.request("textDocument/signatureHelp", textPosition(*d, at),
+                    [done](const QJsonValue &result, const QJsonObject &error) {
+        Signature s;
+        const QJsonArray sigs = result.toObject().value("signatures").toArray();
+        if (!error.isEmpty() || sigs.isEmpty()) {
+            done(s);
+            return;
+        }
+        const QJsonObject root = result.toObject();
+        const int active = std::clamp(root.value("activeSignature").toInt(0), 0,
+                                      static_cast<int>(sigs.size()) - 1);
+        const QJsonObject sig = sigs.at(active).toObject();
+        s.label = sig.value("label").toString();
+        const QJsonValue doc = sig.value("documentation");
+        s.documentation = doc.isObject() ? doc.toObject().value("value").toString() : doc.toString();
+        const int param = sig.contains("activeParameter") ? sig.value("activeParameter").toInt()
+                                                          : root.value("activeParameter").toInt(-1);
+        const QJsonArray params = sig.value("parameters").toArray();
+        if (param >= 0 && param < params.size()) {
+            const QJsonValue l = params.at(param).toObject().value("label");
+            if (l.isArray() && l.toArray().size() == 2) {
+                // Offsets into the label, in UTF-16 units: QString's own.
+                s.activeStart = l.toArray().at(0).toInt();
+                s.activeEnd = l.toArray().at(1).toInt();
+            } else if (l.isString()) {
+                s.activeStart = s.label.indexOf(l.toString());
+                if (s.activeStart >= 0) s.activeEnd = s.activeStart + l.toString().size();
+            }
+        }
+        done(s);
+    });
+}
+
 QStringList LanguageService::pathsWithDiagnostics() const {
     QStringList out;
     for (auto it = diagnostics_.cbegin(); it != diagnostics_.cend(); ++it)

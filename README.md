@@ -92,6 +92,38 @@ jedi-language-server runs under the project's interpreter. Install it there with
 
 Set the interpreter in the **Python** box on the toolbar. It defaults to `python3` (`python` on Windows). A virtualenv's interpreter works, and debugpy has to be installed in that venv. In a project with a `.venv/` or `venv/` in its root, that venv's interpreter is the default instead, shown greyed in the box. A relative path in the box (`.venv/bin/python`) is taken from the project root.
 
+## Raspberry Pi
+
+anydebugqt is a candidate for a Pi: it is native Qt and Python, with no JVM and no browser engine. With a debug session paused and the language server running, the whole process tree measured about 480 MB on a Mac, where PyCharm's was 3.4 GB idle. Raspberry Pi OS (Bookworm) ships Qt 6.4.2, the version the tests are developed against.
+
+**Tested:** built and run in a `debian:bookworm` arm64 container (Raspberry Pi OS's base) on an Apple Silicon Mac, with Qt 6.4.2 from Debian's archive and debugpy and jedi-language-server in a venv: **95 cases, 0 failures**. That covers the debugger, Evaluate Expression and View Value, the language server (definition, references, diagnostics, completion, hover), the terminal tabs and Run in Terminal.
+
+**Not yet tested:** real Pi hardware (speed, build time), the Wayland desktop, and anything using GPIO.
+
+To repeat the container run on an Apple Silicon Mac with Docker:
+
+```bash
+./scripts/test-bookworm-arm64.sh
+```
+
+To build on a Pi, on 64-bit Raspberry Pi OS (Bookworm):
+
+```bash
+sudo apt install build-essential cmake git qt6-base-dev qt6-wayland libgl-dev python3-venv
+python3 -m venv ~/.venvs/anydebug
+~/.venvs/anydebug/bin/pip install debugpy jedi-language-server
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j2
+./build/anydebugqt
+```
+
+Then put `~/.venvs/anydebug/bin/python` in the Python box, or give each project its own `.venv` with debugpy and jedi-language-server in it, which is found by itself.
+
+- **`-j2`, not `-j4`:** compiling anyeditqt and PCRE2 four at a time can run a 2 GB board out of memory. Expect the build to take a while on a Pi 4.
+- **A venv is required:** Bookworm's pip refuses system-wide installs (PEP 668), and the language server runs in the project's interpreter anyway.
+- **`qt6-wayland`:** Bookworm's desktop is Wayland; without the plugin the app runs through XWayland.
+- **32-bit Raspberry Pi OS** has not been tried.
+
 ## Project settings
 
 The first time a folder is opened, `.anydebugqt/` is created in it:
@@ -190,7 +222,7 @@ The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMA
 - **Run configurations:** one Python and one Args box for now; named configurations per project, `-m module` runs and `~` in arguments are Phase 7.
 - **Squiggles:** a problem tints its whole row; underlining the exact range needs an API in anyeditqt.
 - **More linting:** jedi reports syntax errors only. Undefined names and unused imports need a second server such as `ruff server`.
-- **Platforms:** built and tested on Linux and macOS. There is no Windows build script yet; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
+- **Platforms:** built and tested on Linux and macOS, and on Debian Bookworm arm64 in a container (see Raspberry Pi above). There is no Windows build script yet; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
 
 ## License
 

@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `22 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `25 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 

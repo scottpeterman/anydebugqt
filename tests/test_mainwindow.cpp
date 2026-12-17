@@ -239,3 +239,23 @@ TEST(window_screenshot_when_asked) {
     w->grab().save(shot + ".png");
     finish(w);
 }
+
+TEST(log_debugger_traffic_shows_the_dap_messages_in_the_console) {
+    Workspace ws;
+    auto *w = makeWindow();
+    EditorWidget *ed = w->openPath(ws.copy("sample.py"));
+    if (!ed) { CHECK(false); delete w; return; }
+    clickLane(ed, 10);
+    action(w, "logTraffic")->setChecked(true);
+    action(w, "start")->trigger();
+    CHECK(waitFor([&] { return paused(w); }, 30000));
+    const QString text = w->consoleView()->toPlainText();
+    CHECK(text.contains(">>> {"));
+    CHECK(text.contains("\"command\":\"initialize\""));
+    CHECK(text.contains("<<< {"));
+    // Incoming is shown as debugpy sent it, which puts a space after colons.
+    CHECK(text.contains("\"stopped\""));
+    CHECK(text.contains("debugpy logs: "));
+    action(w, "logTraffic")->setChecked(false);  // not left on for later cases
+    finish(w);
+}

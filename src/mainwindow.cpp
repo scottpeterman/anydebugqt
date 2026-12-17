@@ -19,6 +19,7 @@
 #include <QProcess>
 #include <QScrollBar>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QShortcut>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -153,6 +154,14 @@ void MainWindow::buildActions() {
         session_.setExceptionFilters(on ? QStringList{"raised", "uncaught"}
                                         : QStringList{"uncaught"});
     });
+
+    debug->addSeparator();
+    trafficAct_ = debug->addAction(tr("&Log Debugger Traffic"));
+    trafficAct_->setCheckable(true);
+    trafficAct_->setObjectName("logTraffic");
+    trafficAct_->setToolTip(tr("Show every DAP message in the console, and have debugpy "
+                               "write its own logs"));
+    connect(trafficAct_, &QAction::toggled, this, &MainWindow::setTrafficLogging);
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
     view->setObjectName("viewMenu");
@@ -291,6 +300,7 @@ void MainWindow::loadSettings() {
     argsEdit_->setText(s.value("args").toString());
     const QStringList watches = s.value("watches").toStringList();
     for (const QString &w : watches) addWatch(w);
+    trafficAct_->setChecked(s.value("logTraffic", false).toBool());
     if (s.contains("geometry")) restoreGeometry(s.value("geometry").toByteArray());
     if (s.contains("state")) restoreState(s.value("state").toByteArray());
 }
@@ -303,6 +313,28 @@ void MainWindow::saveSettings() {
     for (int i = 0; i < watch_->topLevelItemCount(); ++i)
         watches << watch_->topLevelItem(i)->text(0);
     s.setValue("watches", watches);
+    s.setValue("logTraffic", trafficAct_->isChecked());
+}
+
+void MainWindow::setTrafficLogging(bool on) {
+    disconnect(trafficConn_);
+    if (on) {
+        trafficConn_ = connect(session_.client(), &DapClient::traffic, this,
+                               [this](bool out, const QByteArray &json) {
+                                   appendConsoleColored(
+                                       QString::fromUtf8(out ? ">>> " : "<<< ") +
+                                           QString::fromUtf8(json) + "\n",
+                                       QColor(0x80, 0x80, 0x80));
+                               });
+        // AppLocalDataLocation: ~/Library/Application Support/anydebugqt on a
+        // Mac, ~/.local/share/anydebugqt on Linux. Read on the next Start.
+        session_.setDebugpyLogDir(
+            QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
+            "/debugpy-logs");
+    } else {
+        session_.setDebugpyLogDir(QString());
+    }
+    saveSettings();
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
@@ -608,12 +640,16 @@ void MainWindow::onResumed() {
     statusBar()->clearMessage();
 }
 
-void MainWindow::onTerminated(int exitCode) {
+void MainWindow::onTerminated(int exitCode, bool killed) {
     clearExecution();
     clearPausedViews();
     resetBreakpointKinds();
-    appendConsole(tr("--- exited with code %1\n").arg(exitCode), exitCode != 0);
-    statusBar()->showMessage(tr("Exited with code %1").arg(exitCode), 8000);
+    // A killed run's "exit code" is the signal number, not the script's
+    // answer; printing it as one read like the script had failed.
+    const QString msg = killed ? tr("stopped (killed by anydebugqt)")
+                               : tr("exited with code %1").arg(exitCode);
+    appendConsole(QStringLiteral("--- %1\n").arg(msg), !killed && exitCode != 0);
+    statusBar()->showMessage(msg.left(1).toUpper() + msg.mid(1), 8000);
 }
 
 void MainWindow::clearExecution() {
@@ -801,6 +837,15 @@ void MainWindow::appendConsole(const QString &text, bool isError) {
     c.movePosition(QTextCursor::End);
     QTextCharFormat fmt;
     if (isError) fmt.setForeground(QColor(0xc6, 0x28, 0x28));
+    c.insertText(text, fmt);
+    console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
+}
+
+void MainWindow::appendConsoleColored(const QString &text, const QColor &color) {
+    QTextCursor c(console_->document());
+    c.movePosition(QTextCursor::End);
+    QTextCharFormat fmt;
+    fmt.setForeground(color);
     c.insertText(text, fmt);
     console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
 }

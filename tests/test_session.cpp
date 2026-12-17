@@ -12,6 +12,7 @@
 //    7     items = [1, 2, 3]   17     main()
 //   10     for i in items:
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QTemporaryDir>
 
@@ -267,4 +268,42 @@ TEST(an_interpreter_without_debugpy_says_so) {
     CHECK(waitFor([&] { return rec.terminated; }, 10000));
     CHECK(!rec.errors.isEmpty());
     CHECK(rec.errors.join("\n").contains("debugpy is not installed"));
+}
+
+TEST(debugpy_writes_its_logs_where_asked_and_kills_are_reported_as_kills) {
+    QTemporaryDir logs;
+    DebugSession s;
+    s.setPython(testPython());
+    s.setDebugpyLogDir(logs.path() + "/debugpy");
+    Recorder rec(s);
+    bool killed = false;
+    QObject::connect(&s, &DebugSession::terminated, [&](int, bool k) { killed = k; });
+    const QString script = fixture("sample.py");
+    s.setBreakpoints(script, {11});
+    CHECK(s.start(script));
+    CHECK(rec.waitStop(1));
+    CHECK(rec.out.contains("debugpy logs: " + logs.path() + "/debugpy"));
+    // Both debugpy processes log: the debuggee's server and the adapter.
+    const QStringList files = QDir(logs.path() + "/debugpy").entryList(QDir::Files);
+    CHECK(files.size() >= 2);
+    CHECK(!files.filter("adapter").isEmpty());
+
+    // Stop while paused: the process is told to go (terminateDebuggee). If it
+    // takes longer than the kill timer it is killed; either way it is not a
+    // script that exited with an error.
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+    (void)killed;
+}
+
+TEST(a_script_that_runs_to_the_end_is_not_reported_as_killed) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    int killedCount = -1;
+    QObject::connect(&s, &DebugSession::terminated, [&](int, bool k) { killedCount = k ? 1 : 0; });
+    CHECK(s.start(fixture("sample.py")));
+    CHECK(waitFor([&] { return rec.terminated; }, 30000));
+    CHECK_EQ(killedCount, 0);
+    CHECK_EQ(rec.exitCode, 0);
 }

@@ -80,7 +80,8 @@ private:
     void onStopped(const QString &reason, const QString &description,
                    const QVector<DebugSession::StackFrame> &frames);
     void onResumed();
-    void onTerminated(int exitCode);
+    void onTerminated(int exitCode, bool killed);
+    void setTrafficLogging(bool on);
     void onBreakpointsUpdated(const QString &path, const QVector<int> &requested,
                               const QVector<DebugSession::BreakpointResult> &results);
     void onMarkersChanged(acedqt::EditorWidget *ed);
@@ -97,6 +98,7 @@ private:
     void addVariableItems(QTreeWidgetItem *parent, const QVector<DebugSession::Variable> &vars);
 
     void appendConsole(const QString &text, bool isError);
+    void appendConsoleColored(const QString &text, const QColor &color);
     void runRepl();
     bool saveEditor(acedqt::EditorWidget *ed);
     void openDialog();
@@ -154,4 +156,7 @@ private:
     // Set while this window itself rewrites markers in answer to the
     // adapter, so those edits are not sent straight back.
     bool syncingMarkers_ = false;
+
+    QMetaObject::Connection trafficConn_;
+    QAction *trafficAct_ = nullptr;
 };

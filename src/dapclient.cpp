@@ -28,6 +28,7 @@ DapClient::~DapClient() {
 
 void DapClient::connectToAdapter(const QString &host, quint16 port) {
     buffer_.clear();
+    lastError_.clear();
     socket_.abort();
     socket_.connectToHost(host, port);
 }
@@ -167,7 +168,12 @@ void DapClient::failAllPending(const QString &why) {
 }
 
 void DapClient::onDisconnected() {
-    failAllPending("disconnected");
+    // QAbstractSocket::errorString() says "Unknown error" for a clean close by
+    // the peer; the error CODE says which it was.
+    lastError_ = socket_.error() == QAbstractSocket::RemoteHostClosedError
+                     ? QStringLiteral("the adapter closed the connection")
+                     : socket_.errorString();
+    failAllPending("disconnected: " + lastError_);
     buffer_.clear();
     Q_EMIT disconnected();
 }

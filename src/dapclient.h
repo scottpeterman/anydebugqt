@@ -40,6 +40,11 @@ public:
     // called with success=false, when the connection drops.
     int pendingCount() const { return static_cast<int>(pending_.size()); }
 
+    // Why the last connection ended, as the socket put it ("The remote host
+    // closed the connection", "Connection reset by peer"). Kept past the
+    // disconnect, because the callbacks failed by it run after it.
+    QString lastError() const { return lastError_; }
+
     // One message off the front of `buffer`, framing removed. Returns false and
     // leaves the buffer alone when it does not yet hold a whole message; sets
     // *error and returns false when the header is unusable. Static and public
@@ -70,5 +75,6 @@ private:
     QTcpSocket socket_;
     QByteArray buffer_;
     int nextSeq_ = 1;
+    QString lastError_;
     QHash<int, Pending> pending_;
 };

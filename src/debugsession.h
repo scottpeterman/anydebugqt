@@ -86,6 +86,12 @@ public:
     // "userUnhandled". Default {"uncaught"}.
     void setExceptionFilters(const QStringList &filters);
 
+    // When set, debugpy is started with --log-to DIR and writes its own logs
+    // there (one file per debugpy process: the debuggee, the adapter). For a
+    // run that fails in the handshake, these say whether debugpy saw the
+    // connection at all.
+    void setDebugpyLogDir(const QString &dir) { debugpyLogDir_ = dir; }
+
     // Starts the run. Returns false (and emits errorOccurred) when it cannot
     // even launch; later failures arrive as errorOccurred + terminated.
     bool start(const QString &script, const QStringList &args = {},
@@ -127,7 +133,10 @@ Q_SIGNALS:
     void stopped(const QString &reason, const QString &description,
                  const QVector<DebugSession::StackFrame> &frames);
     void resumed();
-    void terminated(int exitCode);
+    // `killed`: the process did not exit on its own; anydebugqt killed it
+    // (Stop, or cleanup after a failed handshake). exitCode is then the
+    // signal number on Unix and means nothing about the script.
+    void terminated(int exitCode, bool killed);
     // Debuggee stdout/stderr, and debugpy's own console messages.
     void output(const QString &text, bool isError);
     void errorOccurred(const QString &message);
@@ -139,7 +148,7 @@ private:
     void tryConnect();
     void onConnected();
     void onEvent(const QString &event, const QJsonObject &body);
-    void onProcessFinished(int exitCode);
+    void onProcessFinished(int exitCode, QProcess::ExitStatus status);
     void sendBreakpoints(const QString &path);
     void stepCommand(const QString &command);
     void finish();
@@ -162,6 +171,8 @@ private:
     QVector<int> threads_;     // live threads, for pause()
     int exitCode_ = 0;
     QString stderrTail_;       // last bit of stderr, for launch failures
+    QString debugpyLogDir_;
+    bool killed_ = false;
 };
 
 Q_DECLARE_METATYPE(DebugSession::StackFrame)

@@ -16,6 +16,7 @@ Status: proof of concept. It is usable for debugging single scripts.
 - **Variables:** Locals and Globals, expanded lazily, so a large dict costs nothing until you open it.
 - **Watch:** type an expression and press Enter. Watches are evaluated in the selected frame each time execution pauses, and saved between runs. Double-click one to edit it; press Delete to remove it.
 - **Console:** the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused.
+- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP message in the console. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
 - **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
 
 ## Requirements
@@ -61,7 +62,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 22 cases in one binary:
+There are 25 cases in one binary:
 
 - DAP framing tests.
 - Client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.

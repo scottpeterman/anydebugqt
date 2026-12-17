@@ -82,7 +82,10 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
     killTimer_.setSingleShot(true);
     killTimer_.setInterval(kKillAfterMs);
     connect(&killTimer_, &QTimer::timeout, this, [this] {
-        if (process_.state() != QProcess::NotRunning) process_.kill();
+        if (process_.state() != QProcess::NotRunning) {
+            killed_ = true;
+            process_.kill();
+        }
     });
 
     connect(&client_, &DapClient::connected, this, &DebugSession::onConnected);
@@ -116,7 +119,7 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
         Q_EMIT output(s, true);
     });
     connect(&process_, &QProcess::finished, this,
-            [this](int code, QProcess::ExitStatus) { onProcessFinished(code); });
+            [this](int code, QProcess::ExitStatus st) { onProcessFinished(code, st); });
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         Q_EMIT errorOccurred(tr("could not start %1: %2").arg(python_, process_.errorString()));
@@ -183,7 +186,12 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     QStringList argv;
     // Silences debugpy's "frozen modules" warning on 3.11+. Older interpreters
     // ignore -X options they do not know.
-    argv << "-Xfrozen_modules=off" << "-m" << "debugpy" << "--listen"
+    argv << "-Xfrozen_modules=off" << "-m" << "debugpy";
+    if (!debugpyLogDir_.isEmpty()) {
+        QDir().mkpath(debugpyLogDir_);
+        argv << "--log-to" << debugpyLogDir_;
+    }
+    argv << "--listen"
          << QStringLiteral("127.0.0.1:%1").arg(port_) << "--wait-for-client"
          << fi.absoluteFilePath() << args;
 
@@ -205,6 +213,7 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     errDecoder_.resetState();
     stderrTail_.clear();
     exitCode_ = 0;
+    killed_ = false;
     connectAttempts_ = 0;
     configured_ = false;
     finishing_ = false;
@@ -215,6 +224,8 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     // Said every run: "which python did it use" is the first question when
     // debugpy is missing, and on a Mac the answer is not the obvious one.
     Q_EMIT output(tr("[anydebugqt] python: %1\n").arg(interpreter), false);
+    if (!debugpyLogDir_.isEmpty())
+        Q_EMIT output(tr("[anydebugqt] debugpy logs: %1\n").arg(debugpyLogDir_), false);
     process_.start();
     connectTimer_.start();
     return true;
@@ -241,7 +252,16 @@ void DebugSession::onConnected() {
                            {"supportsRunInTerminalRequest", false}};
     client_.request("initialize", init, [this](const QJsonObject &r) {
         if (!r.value("success").toBool()) {
-            Q_EMIT errorOccurred(tr("initialize failed: %1").arg(failureText(r)));
+            // Connected, sent initialize, lost the connection before any
+            // answer: debugpy never spoke DAP to us at all. Not a protocol
+            // disagreement -- something closed the socket.
+            Q_EMIT errorOccurred(
+                client_.isConnected()
+                    ? tr("initialize failed: %1").arg(failureText(r))
+                    : tr("the connection to debugpy closed before it answered initialize "
+                         "(%1). Debug > Log Debugger Traffic records what debugpy saw.")
+                          .arg(client_.lastError().isEmpty() ? failureText(r)
+                                                             : client_.lastError()));
             stop();
             return;
         }
@@ -452,13 +472,15 @@ void DebugSession::stop() {
         client_.request("disconnect", QJsonObject{{"terminateDebuggee", true}});
         killTimer_.start();
     } else if (process_.state() != QProcess::NotRunning) {
+        killed_ = true;
         process_.kill();
     } else {
         finish();
     }
 }
 
-void DebugSession::onProcessFinished(int exitCode) {
+void DebugSession::onProcessFinished(int exitCode, QProcess::ExitStatus status) {
+    if (status == QProcess::CrashExit) killed_ = true;
     // Whatever is left in the pipes, before saying it is over.
     const QString out = outDecoder_.decode(process_.readAllStandardOutput());
     if (!out.isEmpty()) Q_EMIT output(out, false);
@@ -488,5 +510,5 @@ void DebugSession::finish() {
     threads_.clear();
     thread_ = 0;
     setState(State::Idle);
-    Q_EMIT terminated(exitCode_);
+    Q_EMIT terminated(exitCode_, killed_);
 }

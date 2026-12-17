@@ -147,6 +147,12 @@ private:
     std::unique_ptr<Project> project_;
     QString defaultPython_;  // the session's own default, before any setPython()
     bool restoring_ = false; // a project's state is being put back: don't save
+    // Python and Args as the current run started with them. The fields are
+    // read-only during a run; if either has changed by the time the run ends,
+    // it is put back and the console says so.
+    QString runPython_;
+    QString runArgs_;
+    bool runFieldsSet_ = false;
     std::unique_ptr<aced::Grammar> grammar_;
     acedqt::Palette palette_;
 

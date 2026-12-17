@@ -77,7 +77,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 45 cases in one binary:
+There are 47 cases in one binary:
 
 - DAP framing tests.
 - Client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.

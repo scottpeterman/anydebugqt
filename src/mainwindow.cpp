@@ -111,6 +111,13 @@ MainWindow::~MainWindow() {
     // not reach widgets that are being torn down.
     session_.disconnect(this);
     bpTimer_.stop();
+    // ~QWidget closes the window AFTER this class's members are gone, and
+    // closing moves focus: a Python or Args field with the cursor in it then
+    // emits editingFinished, and saveSettings() would read the destroyed
+    // editor map. The same for the project tree's signals.
+    for (QObject *o : {static_cast<QObject *>(pythonEdit_), static_cast<QObject *>(argsEdit_),
+                       static_cast<QObject *>(tree_), static_cast<QObject *>(tabs_)})
+        if (o) o->disconnect(this);
 }
 
 // --- construction ----------------------------------------------------------
@@ -850,6 +857,14 @@ void MainWindow::startOrContinue() {
         session_.setBreakpoints(it.key(), lines);
     }
     bpDirty_.clear();
+    // The cursor out of Python and Args before they turn read-only, so no
+    // half-finished edit or input-method composition is left open in them.
+    if (QWidget *f = QApplication::focusWidget(); f == pythonEdit_ || f == argsEdit_)
+        ed->setFocus(Qt::OtherFocusReason);
+    runPython_ = pythonEdit_->text();
+    runArgs_ = argsEdit_->text();
+    runFieldsSet_ = true;
+
     QString python = pythonEdit_->text().trimmed();
     QString cwd;
     if (project_) {
@@ -876,6 +891,20 @@ void MainWindow::debugFile(const QString &path) {
 void MainWindow::stopDebugging() { session_.stop(); }
 
 void MainWindow::onStateChanged(DebugSession::State s) {
+    if (s == DebugSession::State::Idle && runFieldsSet_) {
+        runFieldsSet_ = false;
+        const auto check = [this](QLineEdit *f, const QString &was, const char *name) {
+            if (f->text() == was) return;
+            appendConsole(tr("[anydebugqt] %1 changed during the run (\"%2\" became \"%3\"); "
+                             "put back\n")
+                              .arg(QLatin1String(name), was, f->text()),
+                          true);
+            f->setText(was);
+        };
+        check(pythonEdit_, runPython_, "Python");
+        check(argsEdit_, runArgs_, "Args");
+        saveSettings();
+    }
     static const char *names[] = {"Idle", "Starting", "Running", "Paused"};
     stateLabel_->setText(tr(names[static_cast<int>(s)]));
     updateActions();
@@ -892,8 +921,11 @@ void MainWindow::updateActions() {
     pauseAct_->setEnabled(s == DebugSession::State::Running);
     for (QAction *a : {overAct_, intoAct_, outAct_}) a->setEnabled(paused);
     bpAct_->setEnabled(currentEditor() != nullptr);
-    pythonEdit_->setEnabled(idle);
-    argsEdit_->setEnabled(idle);
+    // Read-only rather than disabled during a run. Disabling a field that has
+    // the cursor makes Qt move focus and, on macOS, reset the input method,
+    // and a field that is merely read-only keeps its text out of all that.
+    pythonEdit_->setReadOnly(!idle);
+    argsEdit_->setReadOnly(!idle);
     // Switching projects mid-run would take the run's files away from it.
     openFolderAct_->setEnabled(idle);
     closeProjectAct_->setEnabled(idle && project_);

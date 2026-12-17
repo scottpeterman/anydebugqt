@@ -86,6 +86,8 @@ The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's
 
 ## Not yet
 
+The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMAP.md`. The main gaps today:
+
 - **Interactive input:** the script's stdin is closed, so `input()` gets EOF.
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.

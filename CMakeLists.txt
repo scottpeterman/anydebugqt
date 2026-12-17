@@ -44,12 +44,13 @@ set(CMAKE_AUTORCC ON)
 # hand, rather than FetchContent_MakeAvailable() running anyeditqt's top-level
 # CMakeLists, which would build the editor app as well.
 #
-# PINNED TO A COMMIT, not a branch: the line-marker API this app needs is
-# anyeditqt PR #3. Move the pin to the merge commit on main once it lands.
+# PINNED TO A COMMIT, not a branch: a build has to be reproducible, and a
+# moving pin turns anyeditqt's next push into a surprise here. 197e74e is the
+# merge of anyeditqt PR #3, the line-marker API this app is built on.
 include(FetchContent)
 FetchContent_Declare(anyeditqt
     GIT_REPOSITORY https://github.com/scottpeterman/anyeditqt.git
-    GIT_TAG b5b5f94fb00389a4c8201e82dc855b9ff45bd57c
+    GIT_TAG 197e74e7cc4b84000a4f2de0dedcb4a77e917b72
 )
 FetchContent_GetProperties(anyeditqt)
 if(NOT anyeditqt_POPULATED)
@@ -89,6 +90,17 @@ endif()
 add_executable(anydebugqt src/main.cpp)
 target_link_libraries(anydebugqt PRIVATE anydebug_lib)
 target_compile_definitions(anydebugqt PRIVATE ANYDEBUG_VERSION="${PROJECT_VERSION}")
+# Read by src/Info.plist.in. CMAKE_OSX_DEPLOYMENT_TARGET is usually unset, and
+# an empty LSMinimumSystemVersion is worse than an absent one.
+if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(ANYDEBUG_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+else()
+    set(ANYDEBUG_MIN_MACOS "11.0")
+endif()
+
+# MACOSX_BUNDLE as a TARGET property, not CMAKE_MACOSX_BUNDLE: the global
+# switch would make the test binary a .app too. scripts/bundle-mac.sh finds
+# anydebugqt.app by this target's name.
 set_target_properties(anydebugqt PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE
@@ -96,6 +108,8 @@ set_target_properties(anydebugqt PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.anyeditqt.anydebug"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_COPYRIGHT "Copyright (C) 2026 Scott Peterman. GPLv3."
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/src/Info.plist.in"
 )
 
 # Static PCRE2 must not leak into the dynamic symbol table, or Qt's own

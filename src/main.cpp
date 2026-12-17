@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QLibraryInfo>
 #include <cstdio>
 
@@ -15,6 +16,26 @@
 #ifndef ANYDEBUG_VERSION
 #define ANYDEBUG_VERSION "dev"
 #endif
+
+namespace {
+
+// macOS delivers "Open With", a drop on the Dock icon and a double-click on a
+// .py the app is registered for as QFileOpenEvent, not as argv -- and can do
+// it before the window exists. Held until there is a window to open them in.
+class FileOpenFilter : public QObject {
+public:
+    MainWindow *window = nullptr;
+    QStringList pending;
+    bool eventFilter(QObject *obj, QEvent *e) override {
+        if (e->type() != QEvent::FileOpen) return QObject::eventFilter(obj, e);
+        const QString f = static_cast<QFileOpenEvent *>(e)->file();
+        if (window) window->openPath(f);
+        else pending << f;
+        return true;
+    }
+};
+
+}  // namespace
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -42,7 +63,12 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
 
+    FileOpenFilter fileOpen;
+    app.installEventFilter(&fileOpen);
+
     MainWindow w;
+    fileOpen.window = &w;
+    for (const QString &f : std::as_const(fileOpen.pending)) w.openPath(f);
     const QStringList files = cli.positionalArguments();
     for (const QString &f : files) w.openPath(f);
     if (!files.isEmpty()) w.openPath(files.first());

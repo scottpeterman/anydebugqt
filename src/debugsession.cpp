@@ -6,6 +6,7 @@
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QProcessEnvironment>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <algorithm>
 
@@ -31,6 +32,31 @@ QVector<DebugSession::Variable> parseVariables(const QJsonArray &arr) {
         out.push_back(var);
     }
     return out;
+}
+
+// The interpreter to run, as a path. A bare name is looked up on PATH -- but
+// on macOS an app started from Finder or the Dock gets launchd's PATH
+// (/usr/bin:/bin:/usr/sbin:/sbin), not the shell's, so "python3" there is
+// Apple's /usr/bin/python3: no debugpy, and not the Python anyone meant.
+// When PATH turns up only that one, the usual install locations are tried
+// before settling for it. Started from a terminal, PATH already has the
+// right one (an activated venv included) and wins.
+QString resolveInterpreter(const QString &name) {
+    if (name.contains('/') || name.contains('\\')) return name;
+    const QString onPath = QStandardPaths::findExecutable(name);
+#ifdef Q_OS_MACOS
+    if (onPath.isEmpty() || onPath.startsWith(QLatin1String("/usr/bin/"))) {
+        const QString home = QDir::homePath();
+        const QStringList dirs{QStringLiteral("/opt/homebrew/bin"),
+                               QStringLiteral("/usr/local/bin"),
+                               home + QStringLiteral("/.pyenv/shims"),
+                               home + QStringLiteral("/.local/bin"),
+                               QStringLiteral("/Library/Frameworks/Python.framework/Versions/Current/bin")};
+        const QString found = QStandardPaths::findExecutable(name, dirs);
+        if (!found.isEmpty()) return found;
+    }
+#endif
+    return onPath.isEmpty() ? name : onPath;
 }
 
 QString failureText(const QJsonObject &response) {
@@ -171,7 +197,8 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     // No console to type into yet, so input() gets EOF at once instead of
     // blocking on a pipe nobody writes to.
     process_.setStandardInputFile(QProcess::nullDevice());
-    process_.setProgram(python_);
+    const QString interpreter = resolveInterpreter(python_);
+    process_.setProgram(interpreter);
     process_.setArguments(argv);
 
     outDecoder_.resetState();
@@ -185,6 +212,9 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     threads_.clear();
 
     setState(State::Starting);
+    // Said every run: "which python did it use" is the first question when
+    // debugpy is missing, and on a Mac the answer is not the obvious one.
+    Q_EMIT output(tr("[anydebugqt] python: %1\n").arg(interpreter), false);
     process_.start();
     connectTimer_.start();
     return true;
@@ -440,7 +470,8 @@ void DebugSession::onProcessFinished(int exitCode) {
     if (state_ == State::Starting && !configured_ && !finishing_) {
         QString why = stderrTail_.trimmed();
         if (why.contains("No module named debugpy"))
-            why = tr("debugpy is not installed for %1 (pip install debugpy)").arg(python_);
+            why = tr("debugpy is not installed for %1 (%1 -m pip install debugpy)")
+                      .arg(process_.program());
         Q_EMIT errorOccurred(tr("the debuggee exited before the debugger attached: %1")
                                  .arg(why.isEmpty() ? tr("exit code %1").arg(exitCode) : why));
     }

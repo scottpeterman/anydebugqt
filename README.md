@@ -33,13 +33,27 @@ cmake --build build -j
 ./build/anydebugqt path/to/script.py
 ```
 
-The configure step fetches anyeditqt at a pinned commit (plus PCRE2 and nlohmann/json, which anyeditqt's core uses). To build against a local anyeditqt checkout instead:
+The configure step fetches anyeditqt at a pinned commit, the merge of its line-marker PR, plus PCRE2 and nlohmann/json, which anyeditqt's core uses. To build against a local anyeditqt checkout instead:
 
 ```bash
 cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 ```
 
 `./build/anydebugqt --check` prints which grammar corpus it found and the Qt version, then exits.
+
+## Packaging (macOS)
+
+```bash
+./scripts/bundle-mac.sh
+./scripts/bundle-mac.sh --install
+./scripts/bundle-mac.sh --qt ~/Qt/6.10.3/macos --zip
+```
+
+The script builds `build-mac/anydebugqt.app` and deploys Qt into it with the `macdeployqt` from the same Qt the app linked against. It removes the build's absolute rpath to that Qt and ad-hoc signs the bundle. A smoke test then runs `--check` from inside the bundle, with dyld logging on, and fails unless both Qt and the grammar corpus load from inside the bundle. `--install` copies the bundle to /Applications and registers it, and Finder shows it as AnyDebug. `--zip` and `--dmg` write to `dist/`. Run `./scripts/bundle-mac.sh --help` for the options.
+
+Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. Each run prints the interpreter it used to the console (`[anydebugqt] python: ...`). To use a different one, put its full path in the Python box.
+
+Licence texts for everything the binary carries go into `Contents/Resources`; see `THIRD_PARTY_NOTICES.md`.
 
 ## Tests
 
@@ -76,7 +90,7 @@ The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. This is a small step from here.
 - **Multiple processes:** subprocesses are not debugged, and there is one session at a time.
-- **Platforms:** built and tested on Linux. macOS and Windows have not been run yet. Path comparison between the editor and debugpy's frames is the likeliest thing to need work on Windows, because of drive-letter case.
+- **Platforms:** built and tested on Linux. The macOS packaging script has not been run on a Mac yet, and there is no Windows script. On Windows, path comparison between the editor and debugpy's frames is the likeliest thing to need work, because of drive-letter case.
 
 ## License
 

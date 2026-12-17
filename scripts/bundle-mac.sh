@@ -234,6 +234,16 @@ CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=OFF
 # ${BUILD_DIR}/_deps. Behind a TLS-inspecting proxy that is where it fails,
 # and the message is git's, not ours.
 cmake -S . -B "${BUILD_DIR}" "${CMAKE_ARGS[@]}"
+# WHICH Qt find_package settled on, said out loud. With no --qt and no
+# ~/Qt/6.*/macos it is whatever is on CMAKE_PREFIX_PATH or PATH -- often
+# Homebrew's, which works but drags dozens of Homebrew dylibs into the bundle
+# (brotli, icu, glib, pcre2, zstd...), each one more thing to rewrite and sign.
+QT_FOUND="$(sed -n 's/^Qt6_DIR:PATH=//p' "${BUILD_DIR}/CMakeCache.txt")"
+say "Qt: ${QT_FOUND:-unknown}"
+case "${QT_FOUND}" in
+    /opt/homebrew/*|/usr/local/Cellar/*|/usr/local/opt/*)
+        say "that is Homebrew's Qt. An installer Qt (--qt ~/Qt/6.x/macos) bundles fewer libraries" ;;
+esac
 
 # CHECKED BEFORE THE BUILD, not after: a missing --target otherwise reads as
 # a broken CMakeLists. Captured to a variable first, NOT piped into `grep -q`.
@@ -371,15 +381,29 @@ while read -r rp; do
     fi
 done <<<"${RPATHS}"
 
-# RE-SIGNED IMMEDIATELY, and not left to step 5. install_name_tool invalidates
-# the signature macdeployqt put on, and on Apple Silicon an invalidly signed
-# binary is "Killed: 9" the moment it launches -- which the smoke test below
-# would report with a message pointing nowhere near the cause.
-if [[ "${TOUCHED}" -eq 1 ]]; then
-    codesign --force --sign - "${APP}" >/dev/null 2>&1 \
-        || say "ad-hoc re-sign after install_name_tool failed; the smoke test may be killed"
-    echo "    re-signed ad-hoc after rewriting"
+# RE-SIGNED NOW, EVERY MACH-O IN THE BUNDLE, and not left to step 5. On Apple
+# Silicon a binary or dylib with an invalid signature is killed the moment it
+# loads -- "quit unexpectedly", no output -- which the smoke test would report
+# with a message pointing nowhere near the cause.
+#
+# EVERYTHING, not just the app: signing only the bundle's top level leaves the
+# dylibs inside it as they were. macdeployqt signs what it copies, but not
+# reliably -- with Homebrew's Qt it printed "invalid signature" for
+# libbrotlicommon and carried on -- and install_name_tool above breaks the
+# main binary's. --deep re-signs nested code inside out; for an ad-hoc
+# signature that is what is wanted. (TOUCHED is kept for the message only.)
+[[ "${TOUCHED}" -eq 1 ]] && echo "    rpaths rewritten; the signature is now invalid"
+say "re-signing the whole bundle ad-hoc"
+codesign --force --deep --sign - "${APP}" \
+    || die "ad-hoc signing of ${APP} failed; see codesign's message above"
+# Verified, not assumed: a nested library that would not take the signature is
+# the difference between a smoke test that runs and one that is killed.
+if ! VERIFY="$(codesign --verify --deep --strict "${APP}" 2>&1)"; then
+    echo "${VERIFY}" | sed 's/^/    /' >&2
+    die "the bundle's signature does not verify after re-signing. On Apple
+     Silicon it would be killed at launch; the file named above is the one."
 fi
+say "signature verifies, nested code included"
 
 # --- 4. verify -------------------------------------------------------------
 
@@ -487,11 +511,31 @@ unset ANYDEBUGQT_GRAMMARS
 # settles the question. Every check above reads what the binary SAYS it wants;
 # this reads what dyld actually opened.
 export DYLD_PRINT_LIBRARIES=1
-CHECK="$(${TIMEOUT} "${BIN}" --check 2>&1 || true)"
+# The exit status is kept: a crash and a clean exit with the wrong output are
+# different faults and are reported differently.
+RC=0
+CHECK="$(${TIMEOUT} "${BIN}" --check 2>&1)" || RC=$?
 EXPECT="modes:"
 unset DYLD_PRINT_LIBRARIES
 
-grep -vE "OpenType support missing|dyld\[|^dyld:" <<<"${CHECK}" | sed 's/^/    /'
+# `|| true` IS LOAD-BEARING. When every line is dyld noise -- which is exactly
+# what a crashed run prints -- grep -v matches nothing and exits 1, and under
+# `set -o pipefail` the whole script stopped right here, silently, with the
+# crash dialog the only sign anything happened.
+grep -vE "OpenType support missing|dyld\[|^dyld:" <<<"${CHECK}" | sed 's/^/    /' || true
+
+# 128+N is death by signal N: 137 is SIGKILL (an invalid signature on arm64),
+# 139 SIGSEGV, 134 SIGABRT. 124 is timeout(1) giving up.
+if [[ "${RC}" -eq 124 ]]; then
+    die "anydebugqt --check did not exit within 30s"
+fi
+if [[ "${RC}" -ge 128 ]]; then
+    REPORT="$(ls -t "${HOME}"/Library/Logs/DiagnosticReports/anydebugqt*.ips 2>/dev/null | head -1 || true)"
+    die "anydebugqt --check crashed (exit ${RC}, signal $((RC - 128))).
+     Exit 137 is SIGKILL: on Apple Silicon, almost always an invalid code
+     signature on the binary or on a library inside the bundle.
+     Crash report: ${REPORT:-none found in ~/Library/Logs/DiagnosticReports}"
+fi
 
 if grep -qiE "could not load the Qt platform plugin|no Qt platform plugin could be initialized" \
         <<<"${CHECK}"; then

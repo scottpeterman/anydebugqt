@@ -161,6 +161,23 @@ SDK="$(cd "${SDK}" && pwd -P)"
 export SDKROOT="${SDK}"
 say "SDK: ${SDK}"
 
+# THE TREE HAS TO MATCH THE SCRIPT. Checked before the build, not after it: a
+# script copied into an older checkout otherwise builds for minutes and then
+# dies on a bare "cp: No such file or directory" at the licence step, with
+# nothing saying the tree is the problem. CMakeLists.txt naming the plist is
+# the check that catches an old CMakeLists beside new files.
+MISSING=()
+for f in LICENSE THIRD_PARTY_NOTICES.md licenses/GPL-3.0.txt licenses/LGPL-3.0.txt \
+         licenses/vendor src/Info.plist.in; do
+    [[ -e "${f}" ]] || MISSING+=("${f}")
+done
+grep -q 'MACOSX_BUNDLE_INFO_PLIST' CMakeLists.txt || MISSING+=("MACOSX_BUNDLE_INFO_PLIST in CMakeLists.txt")
+if [[ ${#MISSING[@]} -gt 0 ]]; then
+    printf '     %s\n' "${MISSING[@]}" >&2
+    die "this checkout is older than this script; the files above are missing.
+     Update the whole tree (git pull), not only scripts/bundle-mac.sh."
+fi
+
 VERSION="$(sed -n 's/^project(anydebugqt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 [[ -n "${VERSION}" ]] || die "could not read the version out of CMakeLists.txt"
 

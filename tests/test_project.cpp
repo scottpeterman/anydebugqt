@@ -625,3 +625,62 @@ TEST(window_closes_cleanly_with_the_cursor_in_args) {
     delete w;  // crashed before the fix
     CHECK(true);
 }
+
+// ANYDEBUG_SHOT=/path/prefix writes <prefix>-light.png and <prefix>-dark.png:
+// a project paused at a breakpoint, for the README.
+TEST(window_readme_screenshots_when_asked) {
+    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    if (shot.isEmpty()) return;
+    QTemporaryDir t;
+    const QString r = rootOf(t) + "/netdemo";
+    QDir().mkpath(r + "/tests");
+    QFile::copy(fixture("netdemo/inventory.py"), r + "/inventory.py");
+    put(r + "/tests/test_inventory.py", "from inventory import summarise\n");
+    put(r + "/README.md", "# netdemo\n");
+    put(r + "/requirements.txt", "netmiko\n");
+
+    MainWindow w;
+    w.resize(1400, 860);
+    w.show();
+    w.setAppearance(appearance::Mode::Light);
+    CHECK(w.openProject(r));
+    w.pythonField()->setText(testPython());
+    EditorWidget *ed = w.openPath(r + "/inventory.py");
+    if (!ed) { CHECK(false); return; }
+    ed->addLineMarker(20, LM::Breakpoint);  // line 21: report[state].append(...)
+    w.addWatch("intf[\"name\"]");
+    w.addWatch("len(report[\"ok\"])");
+
+    int stops = 0;
+    QObject::connect(w.session(), &DebugSession::stopped, [&] { ++stops; });
+    const auto paused = [&] { return w.session()->state() == DebugSession::State::Stopped; };
+    action(&w, "start")->trigger();
+    CHECK(waitFor([&] { return stops == 1 && paused(); }, 30000));
+    // The third pass, so the report has something in it.
+    for (int want = 2; want <= 3; ++want) {
+        action(&w, "start")->trigger();
+        CHECK(waitFor([&] { return stops == want && paused(); }, 15000));
+    }
+    QTreeWidget *vars = w.variablesTree();
+    CHECK(waitFor([&] {
+        return vars->topLevelItemCount() > 0 && vars->topLevelItem(0)->childCount() > 2;
+    }, 10000));
+    // Open the report dict, as you would.
+    QTreeWidgetItem *locals = vars->topLevelItem(0);
+    for (int i = 0; i < locals->childCount(); ++i)
+        if (locals->child(i)->text(0) == "report") locals->child(i)->setExpanded(true);
+    CHECK(waitFor([&] { return w.watchTree()->topLevelItem(1)->text(1) == "1"; }, 10000));
+    // Wide enough to read the names, as you would drag them.
+    vars->setColumnWidth(0, 150);
+    w.watchTree()->setColumnWidth(0, 150);
+    pump(600);
+    w.grab().save(shot + "-light.png");
+
+    w.setAppearance(appearance::Mode::Dark);
+    pump(600);
+    w.grab().save(shot + "-dark.png");
+
+    w.stopDebugging();
+    waitFor([&] { return !w.session()->isActive(); }, 10000);
+    w.setAppearance(appearance::Mode::System);
+}

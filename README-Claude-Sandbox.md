@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `49 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `50 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -38,9 +38,10 @@ The tests can save screenshots of the window while it is paused:
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests uncaught
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests project_screenshot
+ANYDEBUG_SHOT=/tmp/readme ./build/anydebug_tests readme_screenshots
 ```
 
-These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark).
+These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark). The last one writes the README's `/tmp/readme-light.png` and `/tmp/readme-dark.png`: `tests/fixtures/netdemo/inventory.py` paused on the third pass through its loop. Under Xvfb with `QT_QPA_PLATFORM=xcb` the fonts render as on a desktop; copy the two files to `screenshots/anydebugqt-light.png` and `-dark.png`.
 
 ## 4. Traps
 

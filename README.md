@@ -4,7 +4,11 @@ A Qt front end for debugging Python: breakpoints, stepping, variables, watches a
 
 It is the client half of the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [debugpy](https://github.com/microsoft/debugpy), the same debugger VS Code uses, does the actual debugging. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), so you get its 198-language highlighting, folding and large-file handling.
 
-![anydebugqt paused inside add(), called from main()](screenshots/anydebugqt.png)
+![anydebugqt in light mode, paused at a breakpoint inside summarise(), with a project open](screenshots/anydebugqt-light.png)
+
+![The same session in dark mode](screenshots/anydebugqt-dark.png)
+
+Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, and the call stack. View → Appearance switches between the two.
 
 Status: proof of concept. It is usable for debugging single scripts and small projects.
 
@@ -78,7 +82,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 49 cases in one binary:
+There are 50 cases in one binary:
 
 - DAP framing tests.
 - Client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.

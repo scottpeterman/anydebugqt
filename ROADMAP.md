@@ -1,6 +1,6 @@
 # Roadmap
 
-PyCharm's debugger is the reference for how anydebugqt should feel. With anytermqt's terminal (Phase 3) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
+PyCharm's debugger is the reference for how anydebugqt should feel. With anytermqt's terminal (Phase 2) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
 
 Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phase 1 (projects and recents) is built and tested in the sandbox; not yet tried on the Mac.
 
@@ -44,7 +44,31 @@ Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes wi
 
 View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. Not themes: one light and one dark look. Hand-built `QPalette`s and Fusion for an explicit choice, because `QStyleHints::setColorScheme()` is Qt 6.8+ and the sandbox builds against 6.4. System follows the desktop through `ApplicationPaletteChange`/`ThemeChange`, which every Qt 6 delivers, rather than the 6.5+ `colorSchemeChanged`. The editor switches between Dayfold and Tomorrow Night with it.
 
-## Phase 2: Evaluate and variables
+## Phase 2: Bottom panel: console and terminals (anytermqt)
+
+The Console dock becomes one tabbed panel holding the running app's output and local shells, like PyCharm's Run/Debug and Terminal tool windows sharing the bottom of the window. Pulled forward from the old Terminal phase, ahead of Evaluate, so the rest of the work is tested with a shell beside it.
+
+anytermqt's `qtpyte::TerminalWidget` and `PtySession` give native shells on macOS and Linux (a pty) and Windows (ConPTY), with no other dependencies. Built with its default `pyte` core, which is plain C++17, so no new toolchain: the ghostty core is opt-in, needs a Zig-built libghostty-vt, and isn't used here.
+
+| Feature | PyCharm / VS Code | DAP | Notes |
+|---|---|---|---|
+| Tabbed bottom panel | Run, Debug and Terminal tool windows; VS Code's panel | n/a | One bottom dock holding a `QTabWidget`, not tabified docks: tabified docks can be torn apart, and a tab widget gives close buttons and a corner + button. The dock keeps the `consoleDock` object name, so saved window state still restores it. |
+| Console tab | Debug Console | `output` events | Today's console and its REPL line, moved into the first tab. Always present and not closable. Selected when a run starts, and when the program writes to stderr while another tab is showing. |
+| Debugger log tab | Not in PyCharm | n/a | Log Debugger Traffic writes to its own tab instead of the console, so the JSON never floods program output. The tab appears when the option is turned on. Fixes the doubled-lines known issue. |
+| Terminal tabs | Terminal tool window, integrated terminal | n/a | The + button, View → New Terminal and Ctrl+Shift+` open a local shell in a new tab: "Terminal 1", "Terminal 2". Starts in the project root, or the home folder with no project. The shell comes from `$SHELL` (falling back to `/bin/sh`), or `ComSpec` on Windows. When the shell exits, the tab shows the exit code and stays until closed. Closing a tab, or the window, terminates its session. Tabs aren't restored at launch: a shell's state can't be. |
+| Project venv in terminals | PyCharm activates the project interpreter; VS Code sends the activate command | n/a | With a project venv, the shell is started and then sent `source <venv>/bin/activate` (`activate.fish` for fish, `activate.bat` for cmd), as VS Code does. Setting `VIRTUAL_ENV` and `PATH` in the environment alone doesn't survive on macOS: the login shell needed to get the user's PATH (a bundle launched from the Dock inherits launchd's minimal one) runs `path_helper` from `/etc/zprofile`, which moves `/usr/bin` ahead of the venv. |
+| Terminal look | n/a | n/a | The palette follows View → Appearance; the font is the console's monospace font. |
+| Run in a terminal tab | Run/Debug console that takes input | launch `console: integratedTerminal`, answered with the `runInTerminal` reverse request | A toolbar toggle, off by default. When on, the request's `args` start in a tab named after the script, with its `cwd` and `env`, reused on the next run. Gives the script real stdin (`input()`, `getpass`), colours and curses; with `internalConsole` stdin is closed and they get EOF. The Console tab keeps the debugger's own messages and the REPL. |
+
+Build: anytermqt by FetchContent, pinned to `bea4985` (v0.2.3), as anyeditqt is, adding only its `pyte/` and `qtpyte/` directories, with `QTPYTE_VT_BACKEND=pyte`, `QTPYTE_BUILD_TESTS` and `QTPYTE_BUILD_APP` off, and the Python bindings off. No changes to anytermqt: other projects depend on it, and the pin means its next release is never a surprise here. If a change ever becomes unavoidable, vendor `pyte/` and `qtpyte/` into `third_party/` rather than patching upstream.
+
+Working directory without an anytermqt change: `PtySession::start()` takes no working directory, but both backends spawn the child inside `start()` (a `fork()` on POSIX, `CreateProcessW` with a null `lpCurrentDirectory` for ConPTY), so the child inherits the parent's. The app sets its working directory to the project root (or `runInTerminal`'s `cwd`) with `QDir::setCurrent()`, calls `start()`, and restores it, in one small helper on the UI thread. The project tree's worker thread lists absolute paths only, so the brief change doesn't reach it; anything added later that runs off the UI thread has to keep to absolute paths too.
+
+Needed here for Run in a terminal tab: `DapClient` answers every reverse request with a refusal today (`src/dapclient.cpp`). It has to hand `runInTerminal` to the window and send back the started process's id, and the `initialize` request has to say `supportsRunInTerminalRequest: true`, or debugpy never asks.
+
+Tests: the panel's tabs (Console can't be closed, the log tab follows the option, + opens a terminal), a terminal started with `/bin/sh` in the project root answering `pwd` with the root, a venv project's terminal resolving `python` inside the venv, an exited shell leaving its tab and exit code, and a `runInTerminal` run reading a line from stdin.
+
+## Phase 3: Evaluate and variables
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
@@ -57,23 +81,6 @@ View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. 
 | Hover values | Hovering a name while paused shows its value, expandable | `evaluate` (context `hover`) | Needs the hover signal on anyeditqt's `EditorWidget`, item 4 left out of PR #3. |
 | Inline values | `app: <PyQt6...QApplication object>` written after the line in the editor | `variables` of the current frame | Needs end-of-line decorations in `EditorWidget`. This is the larger anyeditqt change. |
 | View long values | "View as..." opens a long string or repr in its own window | `evaluate` (context `clipboard`) | A plain read-only text window is enough to start. |
-| Debugger log out of the console | Not in PyCharm | n/a | Move Log Debugger Traffic into its own dock, so the JSON never floods the console. |
-
-## Phase 3: Terminal (anytermqt)
-
-anytermqt's `qtpyte` widget and `PtySession` give native shells on macOS and Linux (a pty) and Windows (ConPTY), with no other dependencies. Built with its default `pyte` core, which is plain C++17, so no new toolchain: the ghostty core is opt-in and needs a Zig-built libghostty-vt, and isn't used here.
-
-| Feature | PyCharm / VS Code | DAP | Notes |
-|---|---|---|---|
-| Terminal dock | Terminal tool window, integrated terminal | n/a | A bottom dock beside Console, with tabs for more than one. Opens in the project root with the project's venv active: `VIRTUAL_ENV` set and its `bin/` (`Scripts\` on Windows) first on `PATH`, in the session's environment, which is all `activate` does. The shell comes from `$SHELL`, or `ComSpec` on Windows. |
-| Debug in the terminal | Run/Debug console that takes input | launch `console: integratedTerminal`, answered with the `runInTerminal` reverse request | Start the request's `args` in a new terminal tab with its `cwd` and `env`. Gives the script real stdin (`input()`, `getpass`), colours and curses; today `internalConsole` closes stdin and they get EOF. Moved here from run configurations. `internalConsole` stays available. |
-| Terminal colours | n/a | n/a | The terminal palette follows View → Appearance. |
-
-Build: anytermqt by FetchContent at a pinned commit, as anyeditqt is, adding only its `pyte/` and `qtpyte/` directories, with `QTPYTE_VT_BACKEND=pyte` and the Python bindings off.
-
-Needed in anytermqt first: `PtySession::start()` has no working-directory parameter, and both uses need one (`runInTerminal` carries a `cwd`; the dock opens in the project root). A small API addition in each backend: change directory in the child after `fork()` on POSIX, `lpCurrentDirectory` in `CreateProcessW` for ConPTY. Done as an anytermqt PR, like anyeditqt's line-marker PR #3.
-
-Needed here: `DapClient` answers every reverse request with a refusal today (`src/dapclient.cpp`). It has to hand `runInTerminal` to the window and send back its answer, and the `initialize` request has to say `supportsRunInTerminalRequest: true`, or debugpy never asks.
 
 ## Phase 4: Language server
 
@@ -86,11 +93,11 @@ LSP uses the same `Content-Length` framing over stdio as DAP. Factor that out of
 | Document sync | n/a | `didOpen`, `didChange` (incremental), `didSave`, `didClose` | anyeditqt's core already reports edits as range deltas, which map onto incremental changes. Positions: LSP counts columns in UTF-16 units by default; negotiate `positionEncodings` (LSP 3.17) or convert, or every non-ASCII line puts diagnostics in the wrong column. |
 | Diagnostics | Inspection highlighting | `publishDiagnostics` | Squiggles under the range, the message on hover, and a count in the status bar. jedi-language-server reports syntax errors; undefined names and unused imports need a linter server such as `ruff server` as well. |
 | Completion | Ctrl+Space, and as you type | `completion`, `completionItem/resolve` | A popup at the caret, with the item's kind and its signature or doc. |
-| Hover and signature help | Quick Documentation, Parameter Info | `hover`, `signatureHelp` | Uses Phase 2's hover signal. While paused, hovering a name shows its value (DAP); otherwise its documentation (LSP). |
+| Hover and signature help | Quick Documentation, Parameter Info | `hover`, `signatureHelp` | Uses Phase 3's hover signal. While paused, hovering a name shows its value (DAP); otherwise its documentation (LSP). |
 | Go to definition, find references | Cmd+B, Find Usages | `definition`, `references` | Opens the target with `openPath`, including into the venv's `site-packages`. |
 | Rename, format | Shift+F6, Reformat Code | `rename`, `formatting` | Later. |
 
-Needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (or the caret's screen rectangle, for the host to place its own), underline decorations for diagnostic ranges, the hover signal (shared with Phase 2), and Cmd/Ctrl+click on a word. As anyeditqt PRs, like PR #3.
+Needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (or the caret's screen rectangle, for the host to place its own), underline decorations for diagnostic ranges, the hover signal (shared with Phase 3), and Cmd/Ctrl+click on a word. As anyeditqt PRs, like PR #3.
 
 ## Phase 5: Breakpoints
 
@@ -139,11 +146,11 @@ Needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (
 - `scripts/bundle-linux.sh` and `scripts/bundle-windows.bat`, from anyfileqt's.
 - GitHub Actions: build and test on Linux, with debugpy installed in the runner. Package on all three platforms, following the anyfileqt and anyeditqt workflows.
 - App icon.
-- 0.2.0 when Phases 1 and 2 are in. Notarization if the app is distributed beyond your own machines.
+- 0.2.0 when Phases 1 to 3 are in. Notarization if the app is distributed beyond your own machines.
 
 ## Known issues
 
 - Windows has never been built. Path comparison between the editor and debugpy's frames, with drive-letter case, is the first suspect.
-- With Log Debugger Traffic on, each output line appears twice: once inside the JSON message and once as text. This goes away when the log moves to its own dock (Phase 2).
+- With Log Debugger Traffic on, each output line appears twice: once inside the JSON message and once as text. This goes away when the log moves to its own tab (Phase 2).
 - `dap_smoke.py` still uses `debugpy --listen` over TCP. That's fine for its purpose, checking the environment, but it isn't the path the app uses any more. It could gain a `--stdio` mode that matches the app.
 - anyeditqt's `THIRD_PARTY_NOTICES.md` has no section for the Network Tech grammars (see this repo's notices).

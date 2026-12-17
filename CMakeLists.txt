@@ -75,6 +75,14 @@ add_library(anydebug_lib STATIC
     src/mainwindow.h
     src/grammarpath.cpp
     src/grammarpath.h
+    src/project.cpp
+    src/project.h
+    src/projecttree.cpp
+    src/projecttree.h
+    src/recents.cpp
+    src/recents.h
+    src/fsutil.cpp
+    src/fsutil.h
 )
 target_include_directories(anydebug_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(anydebug_lib PUBLIC acedqt::core Qt6::Widgets Qt6::Network)
@@ -139,6 +147,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_dapclient.cpp
         tests/test_session.cpp
         tests/test_mainwindow.cpp
+        tests/test_project.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

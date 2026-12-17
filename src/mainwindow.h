@@ -1,9 +1,14 @@
 // src/mainwindow.h
 //
-// The debugger window: editor tabs from anyeditqt, a toolbar, and four docks
-// (call stack, variables, watch, console). All protocol work goes through
-// DebugSession; this class only turns its signals into widget state and user
-// actions into its calls.
+// The debugger window: editor tabs from anyeditqt, a toolbar, the project
+// tree on the left and four docks on the right and bottom (variables, watch,
+// call stack, console). All protocol work goes through DebugSession; this
+// class only turns its signals into widget state and user actions into its
+// calls.
+//
+// Without a project, the interpreter, arguments and watches are app-wide, in
+// QSettings. With one, they belong to the project: interpreter and arguments
+// in .anydebugqt/project.json, watches with the open tabs in workspace.json.
 #pragma once
 
 #include <QHash>
@@ -17,8 +22,12 @@
 #include "acedqt/editorwidget.h"
 #include "acedqt/palette.h"
 #include "debugsession.h"
+#include "project.h"
 
 class QAction;
+class QDockWidget;
+class QMenu;
+class ProjectTree;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -51,6 +60,22 @@ public:
     void toggleBreakpoint(acedqt::EditorWidget *ed, int row);
 
     void addWatch(const QString &expression);
+    QStringList watchExpressions() const;
+
+    // A folder as the project: its tree on the left, its root the working
+    // directory for runs, its tabs and watches restored. Saves and closes the
+    // project open now first; false if that was cancelled (unsaved changes)
+    // or the folder cannot be used.
+    bool openProject(const QString &dir);
+    // False if cancelled over unsaved changes.
+    bool closeProject();
+    // At launch: the project open when the app last closed, if the setting
+    // allows and the folder still exists.
+    bool reopenLastProject();
+    Project *project() const { return project_.get(); }
+    ProjectTree *projectTree() const { return tree_; }
+    // Opens path and starts debugging it. Right-click > Debug in the tree.
+    void debugFile(const QString &path);
 
     // F5: start the current tab's script, or continue if paused.
     void startOrContinue();
@@ -62,6 +87,7 @@ public:
     QListWidget *stackView() const { return stack_; }
     QPlainTextEdit *consoleView() const { return console_; }
     QLineEdit *pythonField() const { return pythonEdit_; }
+    QLineEdit *argsField() const { return argsEdit_; }
     QLineEdit *replField() const { return replInput_; }
     int currentFrameId() const { return currentFrameId_; }
 
@@ -73,6 +99,18 @@ private:
     void buildDocks();
     void loadSettings();
     void saveSettings();
+    void loadAppRunSettings();
+    void captureWorkspace();
+    void restoreWorkspace();
+    void setWatches(const QStringList &expressions);
+    void updatePythonPlaceholder();
+    void rebuildRecentMenu();
+    void openFolderDialog();
+    // Asks once about every modified tab; then closes them all.
+    bool closeAllTabs();
+    void forceCloseEditor(acedqt::EditorWidget *ed);
+    void onPathRenamed(const QString &from, const QString &to);
+    void onPathRemoved(const QString &path);
     void updateActions();
     void updateTitle();
 
@@ -106,6 +144,9 @@ private:
     void resetBreakpointKinds();
 
     DebugSession session_;
+    std::unique_ptr<Project> project_;
+    QString defaultPython_;  // the session's own default, before any setPython()
+    bool restoring_ = false; // a project's state is being put back: don't save
     std::unique_ptr<aced::Grammar> grammar_;
     acedqt::Palette palette_;
 
@@ -119,8 +160,13 @@ private:
     QLineEdit *pythonEdit_ = nullptr;
     QLineEdit *argsEdit_ = nullptr;
     QLabel *stateLabel_ = nullptr;
+    ProjectTree *tree_ = nullptr;
+    QDockWidget *treeDock_ = nullptr;
+    QMenu *recentMenu_ = nullptr;
 
     QAction *openAct_ = nullptr;
+    QAction *openFolderAct_ = nullptr;
+    QAction *closeProjectAct_ = nullptr;
     QAction *saveAct_ = nullptr;
     QAction *startAct_ = nullptr;
     QAction *stopAct_ = nullptr;

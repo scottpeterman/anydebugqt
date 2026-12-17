@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -30,6 +31,8 @@
 
 #include "aced/grammar.h"
 #include "grammarpath.h"
+#include "projecttree.h"
+#include "recents.h"
 
 #ifndef ANYDEBUG_VERSION
 #define ANYDEBUG_VERSION "dev"
@@ -69,7 +72,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         updateTitle();
         updateActions();
+        // The tree follows the editor, as PyCharm's Always Select Opened File.
+        if (project_ && !restoring_)
+            if (EditorWidget *ed = currentEditor()) tree_->revealPath(pathOf(ed));
     });
+    defaultPython_ = session_.python();
 
     bpTimer_.setSingleShot(true);
     bpTimer_.setInterval(150);
@@ -112,6 +119,21 @@ void MainWindow::buildActions() {
     QMenu *file = menuBar()->addMenu(tr("&File"));
     openAct_ = file->addAction(tr("&Open..."), this, &MainWindow::openDialog);
     openAct_->setShortcut(QKeySequence::Open);
+    openFolderAct_ = file->addAction(tr("Open &Folder..."), this, &MainWindow::openFolderDialog);
+    openFolderAct_->setObjectName("openFolder");
+    openFolderAct_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    recentMenu_ = file->addMenu(tr("Open &Recent"));
+    recentMenu_->setObjectName("recentMenu");
+    connect(recentMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildRecentMenu);
+    rebuildRecentMenu();  // so the menu is not empty, and disabled, before first use
+    closeProjectAct_ = file->addAction(tr("&Close Project"), this, [this] { closeProject(); });
+    closeProjectAct_->setObjectName("closeProject");
+    QAction *reopen = file->addAction(tr("Reopen Last Project at Startup"));
+    reopen->setObjectName("reopenLastProject");
+    reopen->setCheckable(true);
+    reopen->setChecked(recents::reopenLastProject());
+    connect(reopen, &QAction::toggled, this, [](bool on) { recents::setReopenLastProject(on); });
+    file->addSeparator();
     saveAct_ = file->addAction(tr("&Save"), this, [this] {
         if (EditorWidget *ed = currentEditor()) saveEditor(ed);
     });
@@ -196,6 +218,10 @@ void MainWindow::buildActions() {
     argsEdit_->setPlaceholderText(tr("script arguments"));
     argsEdit_->setMaximumWidth(260);
     tb->addWidget(argsEdit_);
+    // With a project these are its settings, written to project.json as soon
+    // as an edit is finished rather than only at exit.
+    connect(pythonEdit_, &QLineEdit::editingFinished, this, &MainWindow::saveSettings);
+    connect(argsEdit_, &QLineEdit::editingFinished, this, &MainWindow::saveSettings);
     tb->addSeparator();
     for (QAction *a : {startAct_, pauseAct_, stopAct_}) tb->addAction(a);
     tb->addSeparator();
@@ -290,30 +316,84 @@ void MainWindow::buildDocks() {
     cl->addWidget(console_);
     cl->addWidget(replInput_);
     dock(tr("Console"), "consoleDock", consoleBox, Qt::BottomDockWidgetArea);
+
+    tree_ = new ProjectTree(this);
+    treeDock_ = dock(tr("Project"), "projectDock", tree_, Qt::LeftDockWidgetArea);
+    treeDock_->hide();  // until a project is open
+    // Full height on the left, as PyCharm's Project window: the console
+    // stops at its edge instead of running underneath it.
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    connect(tree_, &ProjectTree::fileOpenRequested, this, [this](const QString &p) {
+        openPath(p);
+    });
+    connect(tree_, &ProjectTree::debugRequested, this, &MainWindow::debugFile);
+    connect(tree_, &ProjectTree::pathRenamed, this, &MainWindow::onPathRenamed);
+    connect(tree_, &ProjectTree::pathRemoved, this, &MainWindow::onPathRemoved);
+    connect(tree_, &ProjectTree::errorOccurred, this, [this](const QString &m) {
+        appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
+        statusBar()->showMessage(m, 8000);
+    });
     resizeDocks({varsDock}, {460}, Qt::Horizontal);
     resizeDocks({varsDock, watchDock, stackDock}, {320, 160, 150}, Qt::Vertical);
 }
 
 void MainWindow::loadSettings() {
     QSettings s("anydebugqt", "anydebugqt");
-    pythonEdit_->setText(s.value("python").toString());
-    argsEdit_->setText(s.value("args").toString());
-    const QStringList watches = s.value("watches").toStringList();
-    for (const QString &w : watches) addWatch(w);
+    loadAppRunSettings();
     trafficAct_->setChecked(s.value("logTraffic", false).toBool());
     if (s.contains("geometry")) restoreGeometry(s.value("geometry").toByteArray());
     if (s.contains("state")) restoreState(s.value("state").toByteArray());
+    // The saved dock layout may show the Project dock; with no project yet,
+    // it stays hidden.
+    treeDock_->hide();
+}
+
+void MainWindow::loadAppRunSettings() {
+    QSettings s("anydebugqt", "anydebugqt");
+    restoring_ = true;
+    pythonEdit_->setText(s.value("python").toString());
+    argsEdit_->setText(s.value("args").toString());
+    setWatches(s.value("watches").toStringList());
+    restoring_ = false;
+    updatePythonPlaceholder();
 }
 
 void MainWindow::saveSettings() {
+    if (restoring_) return;  // half-restored state is not worth keeping
     QSettings s("anydebugqt", "anydebugqt");
+    s.setValue("logTraffic", trafficAct_->isChecked());
+    if (project_) {
+        captureWorkspace();
+        QString err;
+        if (!project_->save(&err) && !err.isEmpty())
+            appendConsole(tr("[anydebugqt] cannot save project settings: %1\n").arg(err), true);
+        return;
+    }
     s.setValue("python", pythonEdit_->text());
     s.setValue("args", argsEdit_->text());
-    QStringList watches;
-    for (int i = 0; i < watch_->topLevelItemCount(); ++i)
-        watches << watch_->topLevelItem(i)->text(0);
-    s.setValue("watches", watches);
-    s.setValue("logTraffic", trafficAct_->isChecked());
+    s.setValue("watches", watchExpressions());
+}
+
+QStringList MainWindow::watchExpressions() const {
+    QStringList out;
+    for (int i = 0; i < watch_->topLevelItemCount(); ++i) out << watch_->topLevelItem(i)->text(0);
+    return out;
+}
+
+void MainWindow::setWatches(const QStringList &expressions) {
+    const bool was = restoring_;
+    restoring_ = true;  // addWatch() saves; not one entry at a time
+    ++watchGen_;
+    watch_->clear();
+    for (const QString &w : expressions) addWatch(w);
+    restoring_ = was;
+}
+
+void MainWindow::updatePythonPlaceholder() {
+    // What runs when the field is empty: the project's venv, if it has one,
+    // else the session's default.
+    const QString venv = project_ ? project_->detectedPython() : QString();
+    pythonEdit_->setPlaceholderText(venv.isEmpty() ? defaultPython_ : venv);
 }
 
 void MainWindow::setTrafficLogging(bool on) {
@@ -392,6 +472,7 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     }
     ed->setMarkerLaneVisible(true);
     editors_.insert(key, ed);
+    if (!restoring_) recents::addFile(key);
     const int idx = tabs_->addTab(ed, QFileInfo(key).fileName());
     tabs_->setTabToolTip(idx, key);
     tabs_->setCurrentIndex(idx);
@@ -435,14 +516,217 @@ void MainWindow::closeTab(int index) {
             QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
         if (b != QMessageBox::Discard) return;
     }
+    forceCloseEditor(ed);
+}
+
+void MainWindow::forceCloseEditor(EditorWidget *ed) {
+    const int index = tabs_->indexOf(ed);
     const QString path = pathOf(ed);
     bpDirty_.remove(ed);
     editors_.remove(path);
     // Its breakpoints go with it, on the adapter too.
     session_.setBreakpoints(path, {});
-    tabs_->removeTab(index);
+    if (index >= 0) tabs_->removeTab(index);
     ed->deleteLater();
     updateActions();
+    updateTitle();
+}
+
+bool MainWindow::closeAllTabs() {
+    QStringList dirty;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto *ed = qobject_cast<EditorWidget *>(tabs_->widget(i));
+        if (ed && ed->isModified()) dirty << QFileInfo(pathOf(ed)).fileName();
+    }
+    if (!dirty.isEmpty()) {
+        const auto b = QMessageBox::question(
+            this, tr("Unsaved changes"),
+            tr("Discard unsaved changes to %1?").arg(dirty.join(", ")),
+            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (b != QMessageBox::Discard) return false;
+    }
+    while (tabs_->count() > 0)
+        if (auto *ed = qobject_cast<EditorWidget *>(tabs_->widget(0)))
+            forceCloseEditor(ed);
+        else
+            tabs_->removeTab(0);
+    return true;
+}
+
+// --- projects --------------------------------------------------------------
+
+void MainWindow::openFolderDialog() {
+    const QString start = project_ ? project_->root() : QDir::homePath();
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Open Folder"), start);
+    if (!dir.isEmpty()) openProject(dir);
+}
+
+bool MainWindow::openProject(const QString &dir) {
+    if (session_.state() != DebugSession::State::Idle) {
+        statusBar()->showMessage(tr("Stop the current run first"), 5000);
+        return false;
+    }
+    const QString root = DebugSession::normalizePath(dir);
+    if (!QFileInfo(root).isDir()) {
+        appendConsole(tr("[anydebugqt] not a folder: %1\n").arg(dir), true);
+        return false;
+    }
+    if (project_ && project_->root() == root) {
+        treeDock_->show();
+        return true;
+    }
+    if (project_) {
+        if (!closeProject()) return false;
+    } else {
+        // Loose tabs stay open and become part of the project's workspace;
+        // the app-wide interpreter, arguments and watches are kept for when
+        // no project is open again.
+        saveSettings();
+    }
+
+    auto p = std::make_unique<Project>();
+    QString err;
+    if (!p->open(root, &err)) {
+        appendConsole(tr("[anydebugqt] cannot open project: %1\n").arg(err), true);
+        statusBar()->showMessage(err, 8000);
+        loadAppRunSettings();
+        return false;
+    }
+    for (const QString &w : p->warnings()) appendConsole(tr("[anydebugqt] %1\n").arg(w), true);
+    project_ = std::move(p);
+    recents::addProject(root);
+    recents::setLastProject(root);
+    restoreWorkspace();
+    treeDock_->show();
+    saveSettings();  // loose tabs into workspace.json
+    updateActions();
+    updateTitle();
+    statusBar()->showMessage(tr("Project: %1").arg(QDir::toNativeSeparators(root)), 5000);
+    return true;
+}
+
+bool MainWindow::closeProject() {
+    if (!project_) return true;
+    if (session_.state() != DebugSession::State::Idle) {
+        statusBar()->showMessage(tr("Stop the current run first"), 5000);
+        return false;
+    }
+    saveSettings();  // with the tabs still open, so they come back next time
+    if (!closeAllTabs()) return false;
+    project_.reset();
+    recents::setLastProject(QString());
+    tree_->setRoot(QString());
+    treeDock_->hide();
+    loadAppRunSettings();
+    updateActions();
+    updateTitle();
+    return true;
+}
+
+bool MainWindow::reopenLastProject() {
+    if (!recents::reopenLastProject()) return false;
+    const QString last = recents::lastProject();
+    if (last.isEmpty() || !QFileInfo(last).isDir()) return false;
+    return openProject(last);
+}
+
+void MainWindow::captureWorkspace() {
+    project_->interpreter = pythonEdit_->text().trimmed();
+    project_->args = argsEdit_->text();
+    project_->watches = watchExpressions();
+    project_->openFiles.clear();
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto *ed = qobject_cast<EditorWidget *>(tabs_->widget(i));
+        if (!ed) continue;
+        const aced::Position c = ed->cursor();
+        project_->openFiles.append({pathOf(ed), c.row, c.column});
+    }
+    project_->currentFile = currentEditor() ? pathOf(currentEditor()) : QString();
+    if (tree_->root() == project_->root()) project_->expanded = tree_->expandedPaths();
+}
+
+void MainWindow::restoreWorkspace() {
+    restoring_ = true;
+    pythonEdit_->setText(project_->interpreter);
+    argsEdit_->setText(project_->args);
+    setWatches(project_->watches);
+    tree_->setRoot(project_->root(), project_->exclude, project_->expanded);
+    for (const Project::OpenFile &f : std::as_const(project_->openFiles)) {
+        if (!QFileInfo(f.path).isFile()) continue;  // gone since: dropped quietly
+        if (EditorWidget *ed = openPath(f.path)) ed->setCursor({f.row, f.column});
+    }
+    if (!project_->currentFile.isEmpty() && editorForPath(project_->currentFile))
+        openPath(project_->currentFile);
+    restoring_ = false;
+    updatePythonPlaceholder();
+    if (EditorWidget *ed = currentEditor()) tree_->revealPath(pathOf(ed));
+}
+
+void MainWindow::rebuildRecentMenu() {
+    recentMenu_->clear();
+    const QStringList projects = recents::projects();
+    const QStringList files = recents::files();
+    const QString home = QDir::homePath() + QLatin1Char('/');
+    const auto label = [&home](const QString &p) {
+        QString l = p.startsWith(home) ? QStringLiteral("~/") + p.mid(home.size()) : p;
+        l.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        return QDir::toNativeSeparators(l);
+    };
+    if (!projects.isEmpty()) {
+        recentMenu_->addSection(tr("Projects"));
+        for (const QString &p : projects)
+            recentMenu_->addAction(label(p), this, [this, p] { openProject(p); })
+                ->setData(p);
+    }
+    if (!files.isEmpty()) {
+        recentMenu_->addSection(tr("Files"));
+        for (const QString &f : files)
+            recentMenu_->addAction(label(f), this, [this, f] { openPath(f); })->setData(f);
+    }
+    if (projects.isEmpty() && files.isEmpty()) {
+        recentMenu_->addAction(tr("(none)"))->setEnabled(false);
+        return;
+    }
+    recentMenu_->addSeparator();
+    recentMenu_->addAction(tr("Clear Recent"), this, [] { recents::clear(); });
+}
+
+void MainWindow::onPathRenamed(const QString &from, const QString &to) {
+    const QString f = QDir::cleanPath(from);
+    const QString prefix = f + QLatin1Char('/');
+    QList<QPair<QString, EditorWidget *>> moved;
+    for (auto it = editors_.cbegin(); it != editors_.cend(); ++it)
+        if (it.key() == f || it.key().startsWith(prefix)) moved.append({it.key(), it.value()});
+    for (const auto &m : moved) {
+        const QString newKey =
+            DebugSession::normalizePath(QDir::cleanPath(to) + m.first.mid(f.size()));
+        editors_.remove(m.first);
+        editors_.insert(newKey, m.second);
+        session_.setBreakpoints(m.first, {});
+        const int i = tabs_->indexOf(m.second);
+        if (i >= 0) {
+            tabs_->setTabText(i, QFileInfo(newKey).fileName() +
+                                     (m.second->isModified() ? " *" : ""));
+            tabs_->setTabToolTip(i, newKey);
+        }
+        // Its breakpoints, under the new name.
+        bpDirty_.insert(m.second);
+        bpTimer_.start();
+    }
+    if (!moved.isEmpty()) {
+        updateTitle();
+        saveSettings();
+    }
+}
+
+void MainWindow::onPathRemoved(const QString &path) {
+    const QString p = QDir::cleanPath(path);
+    const QString prefix = p + QLatin1Char('/');
+    QList<EditorWidget *> gone;
+    for (auto it = editors_.cbegin(); it != editors_.cend(); ++it)
+        if (it.key() == p || it.key().startsWith(prefix)) gone.append(it.value());
+    for (EditorWidget *ed : gone) forceCloseEditor(ed);
+    if (!gone.isEmpty()) saveSettings();
 }
 
 // --- breakpoints -----------------------------------------------------------
@@ -566,12 +850,27 @@ void MainWindow::startOrContinue() {
         session_.setBreakpoints(it.key(), lines);
     }
     bpDirty_.clear();
-    session_.setPython(pythonEdit_->text().isEmpty() ? pythonEdit_->placeholderText()
-                                                     : pythonEdit_->text());
+    QString python = pythonEdit_->text().trimmed();
+    QString cwd;
+    if (project_) {
+        saveSettings();  // the field as typed, into project.json
+        python = project_->effectivePython();
+        cwd = project_->root();
+    }
+    session_.setPython(python.isEmpty() ? defaultPython_ : python);
     const QString script = pathOf(ed);
     appendConsole(tr("\n--- %1 %2\n").arg(QFileInfo(script).fileName(), argsEdit_->text()),
                   false);
-    session_.start(script, QProcess::splitCommand(argsEdit_->text()));
+    session_.start(script, QProcess::splitCommand(argsEdit_->text()), cwd);
+}
+
+void MainWindow::debugFile(const QString &path) {
+    if (session_.state() != DebugSession::State::Idle) {
+        statusBar()->showMessage(tr("Stop the current run first"), 5000);
+        return;
+    }
+    if (!openPath(path)) return;
+    startOrContinue();
 }
 
 void MainWindow::stopDebugging() { session_.stop(); }
@@ -595,10 +894,15 @@ void MainWindow::updateActions() {
     bpAct_->setEnabled(currentEditor() != nullptr);
     pythonEdit_->setEnabled(idle);
     argsEdit_->setEnabled(idle);
+    // Switching projects mid-run would take the run's files away from it.
+    openFolderAct_->setEnabled(idle);
+    closeProjectAct_->setEnabled(idle && project_);
+    recentMenu_->setEnabled(idle);
 }
 
 void MainWindow::updateTitle() {
     QString t = QStringLiteral("anydebugqt");
+    if (project_) t = project_->name() + " - " + t;
     if (EditorWidget *ed = currentEditor())
         t = QFileInfo(pathOf(ed)).fileName() + (ed->isModified() ? " *" : "") + " - " + t;
     if (session_.state() == DebugSession::State::Stopped) t += tr(" [paused]");

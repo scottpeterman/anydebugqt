@@ -248,7 +248,8 @@ TEST(log_debugger_traffic_shows_the_dap_messages_in_their_own_tab) {
     clickLane(ed, 10);
     CHECK(w->bottomPanel()->indexOf(w->debugLogView()) < 0);
     action(w, "logTraffic")->setChecked(true);
-    CHECK_EQ(w->bottomPanel()->indexOf(w->debugLogView()), 1);
+    // After Console and Problems.
+    CHECK_EQ(w->bottomPanel()->indexOf(w->debugLogView()), 2);
     action(w, "start")->trigger();
     CHECK(waitFor([&] { return paused(w); }, 30000));
     const QString log = w->debugLogView()->toPlainText();

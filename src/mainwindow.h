@@ -25,6 +25,7 @@
 #include "appearance.h"
 #include "appsettings.h"
 #include "evaluatedialog.h"
+#include "languageservice.h"
 #include "valueviewer.h"
 #include "debugsession.h"
 #include "project.h"
@@ -140,6 +141,23 @@ public:
     // "self.conn.host". Empty when there is none.
     static QString expressionAt(const std::string &line, int column);
 
+    // --- language server (Phase 4) ------------------------------------------
+    LanguageService *languageService() { return &lang_; }
+    // (Re)starts jedi-language-server for the project (or the current file's
+    // folder) under the project's interpreter.
+    void restartLanguageServer();
+    // F12 / Cmd+B / Cmd+click. One target opens it; several are listed in the
+    // References tab.
+    void goToDefinition(acedqt::EditorWidget *ed, aced::Position at);
+    // Shift+F12 / Alt+F7: every use, in the References tab.
+    void findReferences(acedqt::EditorWidget *ed, aced::Position at);
+    // Opens `path` with the caret at `at`, remembering where it was so Back
+    // returns there.
+    acedqt::EditorWidget *jumpTo(const QString &path, aced::Position at);
+    bool navigateBack();
+    QTreeWidget *problemsView() const { return problems_; }
+    QTreeWidget *referencesView() const { return refs_; }
+
     // View Value: the item's whole value in its own window, fetched with the
     // "clipboard" context so it is not cut short. Null if the item has no
     // value to show.
@@ -203,6 +221,12 @@ private:
 
     void appendConsole(const QString &text, bool isError);
     void appendLog(const QString &text);
+    void updateLanguageStatus();
+    void refreshProblems();
+    void showDiagnosticBands(acedqt::EditorWidget *ed);
+    void showReferences(const QString &title, const QVector<LanguageService::Location> &locs);
+    void showPosition(acedqt::EditorWidget *ed, aced::Position at);
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void closePanelTab(int index);
     void applyTerminalColors(TerminalTab *t);
     // debugpy's runInTerminal: the script's launcher in its own tab, named
@@ -218,6 +242,16 @@ private:
 
     DebugSession session_;
     AppSettings settings_;
+    LanguageService lang_;
+    QLabel *lspLabel_ = nullptr;
+    QTreeWidget *problems_ = nullptr;
+    QTreeWidget *refs_ = nullptr;
+    QHash<acedqt::EditorWidget *, QVector<int>> diagBands_;  // row highlight ids
+    struct NavPoint {
+        QString path;
+        aced::Position at;
+    };
+    QVector<NavPoint> back_;
     QFont baseUiFont_;  // the platform's, before settings.json changed it
     std::unique_ptr<Project> project_;
     QString defaultPython_;  // the session's own default, before any setPython()
@@ -265,6 +299,9 @@ private:
     QAction *outAct_ = nullptr;
     QAction *bpAct_ = nullptr;
     QAction *evalAct_ = nullptr;
+    QAction *gotoDefAct_ = nullptr;
+    QAction *refsAct_ = nullptr;
+    QAction *backAct_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;
 
@@ -298,5 +335,6 @@ private:
     bool syncingMarkers_ = false;
 
     QMetaObject::Connection trafficConn_;
+    QMetaObject::Connection lspTrafficConn_;
     QAction *trafficAct_ = nullptr;
 };

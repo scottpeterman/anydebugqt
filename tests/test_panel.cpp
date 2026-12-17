@@ -10,6 +10,7 @@
 #include <QPlainTextEdit>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTreeWidget>
 #include <QPointer>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -62,11 +63,15 @@ QString writeFile(const QString &path, const QByteArray &data) {
 TEST(the_console_is_the_first_tab_and_cannot_be_closed) {
     auto *w = makeWindow();
     QTabWidget *p = w->bottomPanel();
-    CHECK_EQ(p->count(), 1);
+    // Console, then Problems; neither closes.
+    CHECK_EQ(p->count(), 2);
     CHECK(p->widget(0)->isAncestorOf(w->consoleView()));
+    CHECK(p->widget(1) == static_cast<QWidget *>(w->problemsView()));
     CHECK(p->tabBar()->tabButton(0, QTabBar::RightSide) == nullptr);
+    CHECK(p->tabBar()->tabButton(1, QTabBar::RightSide) == nullptr);
     Q_EMIT p->tabCloseRequested(0);
-    CHECK_EQ(p->count(), 1);
+    Q_EMIT p->tabCloseRequested(1);
+    CHECK_EQ(p->count(), 2);
     finish(w);
 }
 
@@ -155,7 +160,7 @@ TEST(closing_a_terminal_tab_removes_it) {
     if (!t) { CHECK(false); finish(w); return; }
     QPointer<TerminalTab> guard(t);
     Q_EMIT w->bottomPanel()->tabCloseRequested(w->bottomPanel()->indexOf(t));
-    CHECK_EQ(w->bottomPanel()->count(), 1);
+    CHECK_EQ(w->bottomPanel()->count(), 2);  // Console and Problems
     // deleteLater() is only honoured from an event loop; the tests have none.
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(guard.isNull());

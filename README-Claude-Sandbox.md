@@ -7,7 +7,7 @@ Standing anydebugqt up in a Claude sandbox from cold, so changes get built and t
 ```bash
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y cmake qt6-base-dev
-python3 -m pip install --break-system-packages debugpy
+python3 -m pip install --break-system-packages debugpy jedi-language-server
 ```
 
 `qt6-base-dev` includes QtNetwork and the offscreen platform plugin. If `apt-get update` reports a 403 from a third-party repo (nodesource on this image), ignore it. The Ubuntu archives are the ones that matter.
@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `74 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `83 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -42,6 +42,7 @@ ANYDEBUG_SHOT=/tmp/readme ./build/anydebug_tests readme_screenshots
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests panel_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests evaluate_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests view_value_screenshot
+ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests language_screenshot
 ```
 
 These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark), and from `panel_screenshot` `/tmp/shot-panel.png` and `-panel-dark.png` (a terminal tab in front, in each appearance). The last one writes the README's `/tmp/readme-light.png` and `/tmp/readme-dark.png`: `tests/fixtures/netdemo/inventory.py` paused on the third pass through its loop. Under Xvfb with `QT_QPA_PLATFORM=xcb` the fonts render as on a desktop; copy the two files to `screenshots/anydebugqt-light.png` and `-dark.png`.
@@ -56,6 +57,7 @@ These write `/tmp/shot.png` (paused inside `add()`, with variables and watches f
 - **`~/.anydebug/settings.json` is redirected too.** `tests/main.cpp` sets `ANYDEBUG_SETTINGS` to a file in the temporary directory, and `tests/test_settings.cpp` gives each of its cases a file of its own and puts the app font back afterwards.
 - **Terminal tests run `/bin/sh`.** `tests/test_panel.cpp` sets `SHELL` so a developer's zsh or fish config never decides a result.
 - **`deleteLater()` needs an event loop, and the tests have none.** A test that waits for a closed tab to be deleted calls `QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)` first.
+- **jedi-language-server has no `__main__`.** `python -m jedi_language_server` fails; the app (and any probe) runs `python -c "import sys; from jedi_language_server.cli import cli; sys.exit(cli())"`. The language tests need it installed for the test interpreter, and `a_python_without_jedi_language_server_is_reported` makes a bare venv to check the failure path.
 - **Probing debugpy by hand:** a small Python script speaking DAP over a socket is the quickest way to find out what debugpy actually does. That is how both handshake quirks in `src/debugsession.h` were found. Pass a non-empty `arguments` object to `attach`.
 
 ## 5. What the sandbox cannot tell you

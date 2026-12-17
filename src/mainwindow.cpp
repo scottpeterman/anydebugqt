@@ -16,6 +16,9 @@
 #include <QLineEdit>
 #include <QComboBox>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QMap>
+#include <QToolTip>
 #include <QClipboard>
 #include <QMenu>
 #include <QMenuBar>
@@ -56,7 +59,10 @@ namespace {
 constexpr int kRefRole = Qt::UserRole + 1;
 constexpr int kLoadedRole = Qt::UserRole + 2;
 constexpr int kFrameRole = Qt::UserRole + 3;
-constexpr int kExprRole = Qt::UserRole + 4;  // evaluateName, or the expression
+constexpr int kExprRole = Qt::UserRole + 4;
+constexpr int kPathRole = Qt::UserRole + 5;  // Problems and References rows
+constexpr int kRowRole = Qt::UserRole + 6;
+constexpr int kColRole = Qt::UserRole + 7;  // evaluateName, or the expression
 const char *kPlaceholder = "\u2026";  // the dummy child that makes an item expandable
 
 bool rowHas(const EditorWidget *ed, LM kind, int row) {
@@ -118,8 +124,22 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     if (!settingsOk)
         appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(settingsError), true);
 
+    lspLabel_ = new QLabel(this);
+    lspLabel_->setObjectName("languageServerStatus");
+    statusBar()->addPermanentWidget(lspLabel_);
     stateLabel_ = new QLabel(tr("Idle"), this);
     statusBar()->addPermanentWidget(stateLabel_);
+    connect(&lang_, &LanguageService::stateChanged, this, [this](LspClient::State s) {
+        updateLanguageStatus();
+        if (s == LspClient::State::Failed && !lang_.client()->lastError().isEmpty())
+            appendConsole(tr("[anydebugqt] language server: %1\n").arg(lang_.client()->lastError()),
+                          true);
+    });
+    connect(&lang_, &LanguageService::diagnosticsChanged, this, [this](const QString &path) {
+        refreshProblems();
+        if (EditorWidget *ed = editorForPath(path)) showDiagnosticBands(ed);
+        updateLanguageStatus();
+    });
     if (!grammar_) statusBar()->showMessage(tr("No grammar corpus found: no syntax colouring"));
 
     connect(&session_, &DebugSession::stateChanged, this, &MainWindow::onStateChanged);
@@ -160,7 +180,7 @@ MainWindow::~MainWindow() {
     // editor map. The same for the project tree's signals.
     for (QObject *o : {static_cast<QObject *>(pythonEdit_), static_cast<QObject *>(argsEdit_),
                        static_cast<QObject *>(tree_), static_cast<QObject *>(tabs_),
-                       static_cast<QObject *>(panel_)})
+                       static_cast<QObject *>(panel_), static_cast<QObject *>(&lang_)})
         if (o) o->disconnect(this);
 }
 
@@ -247,6 +267,31 @@ void MainWindow::buildActions() {
                                "debugpy write its own logs"));
     connect(trafficAct_, &QAction::toggled, this, &MainWindow::setTrafficLogging);
 
+    QMenu *nav = menuBar()->addMenu(tr("&Navigate"));
+    nav->setObjectName("navigateMenu");
+    gotoDefAct_ = nav->addAction(tr("Go to &Definition"), this, [this] {
+        if (EditorWidget *ed = currentEditor()) goToDefinition(ed, ed->cursor());
+    });
+    gotoDefAct_->setObjectName("gotoDefinition");
+    // F12 as VS Code, Cmd+B as PyCharm (Qt::CTRL is Cmd on a Mac).
+    gotoDefAct_->setShortcuts({QKeySequence(Qt::Key_F12), QKeySequence(Qt::CTRL | Qt::Key_B)});
+    refsAct_ = nav->addAction(tr("Find &References"), this, [this] {
+        if (EditorWidget *ed = currentEditor()) findReferences(ed, ed->cursor());
+    });
+    refsAct_->setObjectName("findReferences");
+    // Shift+F12 as VS Code, Option+F7 as PyCharm's Find Usages.
+    refsAct_->setShortcuts({QKeySequence(Qt::SHIFT | Qt::Key_F12), QKeySequence(Qt::ALT | Qt::Key_F7)});
+    backAct_ = nav->addAction(tr("&Back"), this, [this] { navigateBack(); });
+    backAct_->setObjectName("navigateBack");
+    // Cmd+[ on a Mac, Alt+Left elsewhere.
+    backAct_->setShortcuts(QKeySequence::keyBindings(QKeySequence::Back));
+    nav->addSeparator();
+    QAction *restartLs = nav->addAction(tr("Restart &Language Server"), this, [this] {
+        lang_.client()->stop();
+        restartLanguageServer();
+    });
+    restartLs->setObjectName("restartLanguageServer");
+
     QMenu *view = menuBar()->addMenu(tr("&View"));
     view->setObjectName("viewMenu");
     QMenu *look = view->addMenu(tr("&Appearance"));
@@ -322,6 +367,10 @@ void MainWindow::buildActions() {
     // as an edit is finished rather than only at exit.
     connect(pythonEdit_, &QLineEdit::editingFinished, this, &MainWindow::saveSettings);
     connect(argsEdit_, &QLineEdit::editingFinished, this, &MainWindow::saveSettings);
+    // A new interpreter is a new language server: Jedi has to see its packages.
+    connect(pythonEdit_, &QLineEdit::editingFinished, this, [this] {
+        if (!restoring_ && lang_.state() != LspClient::State::Stopped) restartLanguageServer();
+    });
     tb->addSeparator();
     for (QAction *a : {startAct_, pauseAct_, stopAct_}) tb->addAction(a);
     tb->addSeparator();
@@ -443,6 +492,34 @@ void MainWindow::buildDocks() {
     panel_->addTab(consoleBox_, tr("Console"));
     if (QWidget *b = panel_->tabBar()->tabButton(0, QTabBar::RightSide)) b->hide();
     panel_->tabBar()->setTabButton(0, QTabBar::RightSide, nullptr);
+
+    // Problems: the language server's diagnostics, every open file's. Always
+    // there, like the Console.
+    problems_ = new QTreeWidget(this);
+    problems_->setObjectName("problems");
+    problems_->setColumnCount(3);
+    problems_->setHeaderLabels({tr("Where"), tr("Problem"), tr("Source")});
+    problems_->header()->setStretchLastSection(false);
+    problems_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    problems_->header()->resizeSection(0, 260);
+    panel_->addTab(problems_, tr("Problems"));
+    panel_->tabBar()->setTabButton(1, QTabBar::RightSide, nullptr);
+    // References: filled by Find References, closable.
+    refs_ = new QTreeWidget(this);
+    refs_->setObjectName("references");
+    refs_->setColumnCount(2);
+    refs_->setHeaderLabels({tr("Where"), tr("Line")});
+    refs_->header()->setStretchLastSection(true);
+    refs_->header()->resizeSection(0, 260);
+    refs_->hide();
+    for (QTreeWidget *t : {problems_, refs_}) {
+        t->setUniformRowHeights(true);
+        connect(t, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *it) {
+            const QString path = it->data(0, kPathRole).toString();
+            if (path.isEmpty()) return;
+            jumpTo(path, {it->data(0, kRowRole).toInt(), it->data(0, kColRole).toInt()});
+        });
+    }
     auto *plus = new QToolButton(panel_);
     plus->setObjectName("newTerminalButton");
     plus->setText(QStringLiteral("+"));
@@ -540,6 +617,7 @@ void MainWindow::updatePythonPlaceholder() {
 
 void MainWindow::setTrafficLogging(bool on) {
     disconnect(trafficConn_);
+    disconnect(lspTrafficConn_);
     const int logIndex = panel_->indexOf(debugLog_);
     if (on) {
         trafficConn_ = connect(session_.client(), &DapClient::traffic, this,
@@ -547,7 +625,13 @@ void MainWindow::setTrafficLogging(bool on) {
                                    appendLog(QString::fromUtf8(out ? ">>> " : "<<< ") +
                                              QString::fromUtf8(json) + "\n");
                                });
-        if (logIndex < 0) panel_->insertTab(1, debugLog_, tr("Debugger Log"));
+        if (logIndex < 0)
+            panel_->insertTab(panel_->indexOf(problems_) + 1, debugLog_, tr("Debugger Log"));
+        lspTrafficConn_ = connect(lang_.client(), &LspClient::traffic, this,
+                                  [this](bool out, const QByteArray &json) {
+                                      appendLog(QString::fromUtf8(out ? "LSP >>> " : "LSP <<< ") +
+                                                QString::fromUtf8(json) + "\n");
+                                  });
         // AppLocalDataLocation: ~/Library/Application Support/anydebugqt on a
         // Mac, ~/.local/share/anydebugqt on Linux. Read on the next Start.
         session_.setDebugpyLogDir(
@@ -615,6 +699,12 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     }
     ed->setMarkerLaneVisible(true);
     editors_.insert(key, ed);
+    // Cmd+click and diagnostic tooltips are read off the viewport.
+    ed->viewport()->installEventFilter(this);
+    lang_.addEditor(ed, key);
+    if (LanguageService::isPythonPath(key) && (lang_.state() == LspClient::State::Stopped))
+        restartLanguageServer();
+    showDiagnosticBands(ed);
     if (!restoring_) recents::addFile(key);
     const int idx = tabs_->addTab(ed, QFileInfo(key).fileName());
     tabs_->setTabToolTip(idx, key);
@@ -646,6 +736,7 @@ bool MainWindow::saveEditor(EditorWidget *ed) {
         appendConsole(tr("[anydebugqt] save failed: %1\n").arg(err), true);
         return false;
     }
+    lang_.editorSaved(ed);
     return true;
 }
 
@@ -667,6 +758,8 @@ void MainWindow::forceCloseEditor(EditorWidget *ed) {
     const QString path = pathOf(ed);
     bpDirty_.remove(ed);
     editors_.remove(path);
+    lang_.removeEditor(ed);
+    diagBands_.remove(ed);
     // Its breakpoints go with it, on the adapter too.
     session_.setBreakpoints(path, {});
     if (index >= 0) tabs_->removeTab(index);
@@ -745,6 +838,7 @@ bool MainWindow::openProject(const QString &dir) {
     updateActions();
     updateTitle();
     statusBar()->showMessage(tr("Project: %1").arg(QDir::toNativeSeparators(root)), 5000);
+    restartLanguageServer();
     return true;
 }
 
@@ -761,6 +855,7 @@ bool MainWindow::closeProject() {
     tree_->setRoot(QString());
     treeDock_->hide();
     loadAppRunSettings();
+    lang_.stop();  // its tabs are closed; the next Python file starts it again
     updateActions();
     updateTitle();
     return true;
@@ -845,6 +940,7 @@ void MainWindow::onPathRenamed(const QString &from, const QString &to) {
             DebugSession::normalizePath(QDir::cleanPath(to) + m.first.mid(f.size()));
         editors_.remove(m.first);
         editors_.insert(newKey, m.second);
+        lang_.renameEditor(m.second, newKey);
         session_.setBreakpoints(m.first, {});
         const int i = tabs_->indexOf(m.second);
         if (i >= 0) {
@@ -1434,6 +1530,11 @@ bool MainWindow::launchInTerminal(const QStringList &args, const QString &cwd,
 void MainWindow::closePanelTab(int index) {
     QWidget *w = panel_->widget(index);
     if (w == consoleBox_) return;
+    if (w == problems_) return;
+    if (w == refs_) {
+        panel_->removeTab(index);
+        return;
+    }
     if (w == debugLog_) {
         trafficAct_->setChecked(false);  // removes the tab
         return;
@@ -1578,6 +1679,301 @@ void MainWindow::evaluateInDialog(const QString &expression) {
         // Opened one level, as PyCharm shows a result; itemExpanded loads it.
         if (r.ok && r.ref > 0) item->setExpanded(true);
     });
+}
+
+// --- language server ---------------------------------------------------------
+
+void MainWindow::restartLanguageServer() {
+    QString root;
+    QString python;
+    if (project_) {
+        root = project_->root();
+        python = project_->effectivePython();
+    } else {
+        // Loose files: the folder of the current Python file, or of any open.
+        if (EditorWidget *ed = currentEditor(); ed && LanguageService::isPythonPath(pathOf(ed)))
+            root = QFileInfo(pathOf(ed)).absolutePath();
+        for (auto it = editors_.cbegin(); root.isEmpty() && it != editors_.cend(); ++it)
+            if (LanguageService::isPythonPath(it.key())) root = QFileInfo(it.key()).absolutePath();
+        // Without a project the server keeps the folder it started in, rather
+        // than restarting at every tab switch.
+        if (lang_.state() == LspClient::State::Ready || lang_.state() == LspClient::State::Starting)
+            root = lang_.client()->rootDir();
+    }
+    if (root.isEmpty()) {
+        lang_.stop();
+        return;
+    }
+    if (python.isEmpty()) python = pythonEdit_->text().trimmed();
+    if (python.isEmpty()) python = defaultPython_;
+    lang_.start(DebugSession::interpreterPath(python), root);
+    updateLanguageStatus();
+}
+
+void MainWindow::updateLanguageStatus() {
+    const LspClient *c = lang_.client();
+    int errors = 0, warnings = 0;
+    for (const QString &p : lang_.pathsWithDiagnostics())
+        for (const auto &d : lang_.diagnostics(p)) {
+            if (d.severity == 1) ++errors;
+            else if (d.severity == 2) ++warnings;
+        }
+    QString text;
+    switch (c->state()) {
+    case LspClient::State::Stopped:
+        break;
+    case LspClient::State::Starting:
+        text = tr("Python LS: starting");
+        break;
+    case LspClient::State::Ready:
+        text = tr("Python LS");
+        if (errors || warnings)
+            text += QStringLiteral(" \u00b7 ") +
+                    (errors == 1 ? tr("1 error") : tr("%1 errors").arg(errors)) +
+                    (warnings ? QStringLiteral(", ") +
+                                    (warnings == 1 ? tr("1 warning") : tr("%1 warnings").arg(warnings))
+                              : QString());
+        break;
+    case LspClient::State::Failed:
+        text = tr("Python LS: off");
+        break;
+    }
+    lspLabel_->setText(text);
+    lspLabel_->setVisible(!text.isEmpty());
+    lspLabel_->setToolTip(c->state() == LspClient::State::Failed
+                              ? c->lastError()
+                              : tr("jedi-language-server under %1\nin %2")
+                                    .arg(c->python(), QDir::toNativeSeparators(c->rootDir())));
+    const int total = errors + warnings;
+    const int i = panel_->indexOf(problems_);
+    if (i >= 0)
+        panel_->setTabText(i, total ? tr("Problems (%1)").arg(total) : tr("Problems"));
+}
+
+void MainWindow::refreshProblems() {
+    problems_->clear();
+    for (const QString &path : lang_.pathsWithDiagnostics()) {
+        const auto list = lang_.diagnostics(path);
+        auto *file = new QTreeWidgetItem(problems_, QStringList{
+            QStringLiteral("%1 (%2)").arg(QFileInfo(path).fileName()).arg(list.size())});
+        file->setToolTip(0, path);
+        QFont f = file->font(0);
+        f.setBold(true);
+        file->setFont(0, f);
+        auto sorted = list;
+        std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) {
+            return a.range.start < b.range.start;
+        });
+        for (const auto &d : sorted) {
+            auto *row = new QTreeWidgetItem(file, QStringList{
+                QStringLiteral("line %1, col %2").arg(d.range.start.row + 1).arg(d.range.start.column + 1),
+                d.message,
+                d.code.isEmpty() ? d.source : QStringLiteral("%1 %2").arg(d.source, d.code)});
+            row->setToolTip(1, d.message);
+            row->setData(0, kPathRole, path);
+            row->setData(0, kRowRole, d.range.start.row);
+            row->setData(0, kColRole, d.range.start.column);
+            if (d.severity <= 2)
+                row->setForeground(1, d.severity == 1
+                                          ? (dark_ ? QColor(0xff, 0x6b, 0x6b) : QColor(0xc6, 0x28, 0x28))
+                                          : (dark_ ? QColor(0xe5, 0xc0, 0x7b) : QColor(0x9a, 0x6a, 0x00)));
+        }
+        file->setExpanded(true);
+    }
+}
+
+void MainWindow::showDiagnosticBands(EditorWidget *ed) {
+    for (int id : diagBands_.take(ed)) ed->removeRowHighlight(id);
+    // One band per row, for its worst problem: errors red, warnings amber.
+    // Squiggles under the exact range need an anyeditqt API; until then the
+    // row says where, and its tooltip and the Problems tab say what.
+    QHash<int, int> worst;
+    for (const auto &d : lang_.diagnostics(pathOf(ed))) {
+        if (d.severity > 2) continue;
+        const int row = d.range.start.row;
+        worst[row] = worst.contains(row) ? std::min(worst[row], d.severity) : d.severity;
+    }
+    QVector<int> ids;
+    for (auto it = worst.cbegin(); it != worst.cend(); ++it) {
+        const QColor c = it.value() == 1 ? (dark_ ? QColor(0x4a, 0x24, 0x24) : QColor(0xfd, 0xe4, 0xe4))
+                                         : (dark_ ? QColor(0x45, 0x3c, 0x1f) : QColor(0xfd, 0xf3, 0xd4));
+        if (const int id = ed->addRowHighlight(it.key(), c)) ids << id;
+    }
+    if (!ids.isEmpty()) diagBands_.insert(ed, ids);
+}
+
+void MainWindow::showPosition(EditorWidget *ed, aced::Position at) {
+    const int row = std::clamp(at.row, 0, ed->document()->lineCount() - 1);
+    ed->revealRow(row);
+    ed->setCursor({row, at.column});
+    const int first = ed->firstVisibleRow();
+    const int visible = ed->visibleRowCount();
+    if (row < first || row >= first + visible - 1) ed->scrollToRow(std::max(0, row - visible / 3));
+    ed->setFocus(Qt::OtherFocusReason);
+}
+
+EditorWidget *MainWindow::jumpTo(const QString &path, aced::Position at) {
+    if (EditorWidget *cur = currentEditor()) {
+        back_.push_back({pathOf(cur), cur->cursor()});
+        if (back_.size() > 100) back_.remove(0);
+    }
+    EditorWidget *ed = openPath(path);
+    if (ed) showPosition(ed, at);
+    return ed;
+}
+
+bool MainWindow::navigateBack() {
+    while (!back_.isEmpty()) {
+        const NavPoint p = back_.takeLast();
+        if (!QFileInfo::exists(p.path)) continue;
+        if (EditorWidget *ed = openPath(p.path)) {
+            showPosition(ed, p.at);
+            return true;
+        }
+    }
+    statusBar()->showMessage(tr("Nowhere to go back to"), 3000);
+    return false;
+}
+
+void MainWindow::goToDefinition(EditorWidget *ed, aced::Position at) {
+    if (!ed) return;
+    if (!lang_.isReady()) {
+        statusBar()->showMessage(lang_.state() == LspClient::State::Starting
+                                     ? tr("The language server is still starting")
+                                     : tr("No language server: %1").arg(lang_.client()->lastError()),
+                                 5000);
+        return;
+    }
+    const QString word = at.row < ed->document()->lineCount()
+                             ? expressionAt(ed->document()->line(at.row), at.column)
+                             : QString();
+    // The caret to where it was asked from, as PyCharm does on Cmd+click, so
+    // Back returns to that spot.
+    if (ed->cursor() != at) ed->setCursor(at);
+    QPointer<EditorWidget> guard(ed);
+    lang_.definition(ed, at, [this, guard, word](const QVector<LanguageService::Location> &locs,
+                                                 const QString &err) {
+        if (!err.isEmpty()) {
+            statusBar()->showMessage(err, 5000);
+            return;
+        }
+        if (locs.isEmpty()) {
+            statusBar()->showMessage(tr("No definition found for %1").arg(word), 4000);
+            return;
+        }
+        if (locs.size() == 1) {
+            jumpTo(locs.first().path, locs.first().range.start);
+            return;
+        }
+        showReferences(tr("Definitions of %1").arg(word), locs);
+    });
+}
+
+void MainWindow::findReferences(EditorWidget *ed, aced::Position at) {
+    if (!ed) return;
+    if (!lang_.isReady()) {
+        statusBar()->showMessage(tr("No language server"), 4000);
+        return;
+    }
+    QString word = at.row < ed->document()->lineCount()
+                       ? expressionAt(ed->document()->line(at.row), at.column)
+                       : QString();
+    word = word.section(QLatin1Char('.'), -1);
+    lang_.references(ed, at, [this, word](const QVector<LanguageService::Location> &locs,
+                                          const QString &err) {
+        if (!err.isEmpty()) {
+            statusBar()->showMessage(err, 5000);
+            return;
+        }
+        showReferences(tr("References to %1").arg(word), locs);
+        statusBar()->showMessage((locs.size() == 1 ? tr("1 reference to %1")
+                                                   : tr("%1 references to %2").arg(locs.size()))
+                                     .arg(word),
+                                 5000);
+    });
+}
+
+void MainWindow::showReferences(const QString &title,
+                                const QVector<LanguageService::Location> &locs) {
+    if (panel_->indexOf(refs_) < 0) panel_->addTab(refs_, tr("References"));
+    refs_->clear();
+    refs_->setHeaderLabels({title, tr("Line")});
+    // The line's text, from the open editor or the file.
+    QHash<QString, QStringList> files;
+    const auto lineText = [&](const QString &path, int row) -> QString {
+        if (EditorWidget *ed = editorForPath(path))
+            return row < ed->document()->lineCount()
+                       ? QString::fromStdString(ed->document()->line(row)) : QString();
+        auto it = files.find(path);
+        if (it == files.end()) {
+            QFile f(path);
+            QStringList lines;
+            if (f.open(QIODevice::ReadOnly)) lines = QString::fromUtf8(f.readAll()).split('\n');
+            it = files.insert(path, lines);
+        }
+        return row < it->size() ? it->at(row) : QString();
+    };
+    QMap<QString, QVector<LanguageService::Location>> byFile;
+    for (const auto &l : locs) byFile[l.path].push_back(l);
+    for (auto it = byFile.cbegin(); it != byFile.cend(); ++it) {
+        auto *file = new QTreeWidgetItem(refs_, QStringList{
+            QStringLiteral("%1 (%2)").arg(QFileInfo(it.key()).fileName()).arg(it.value().size())});
+        file->setToolTip(0, it.key());
+        QFont f = file->font(0);
+        f.setBold(true);
+        file->setFont(0, f);
+        auto list = it.value();
+        std::sort(list.begin(), list.end(),
+                  [](const auto &a, const auto &b) { return a.range.start < b.range.start; });
+        for (const auto &l : list) {
+            auto *row = new QTreeWidgetItem(file, QStringList{
+                QStringLiteral("line %1").arg(l.range.start.row + 1),
+                lineText(l.path, l.range.start.row).trimmed()});
+            row->setFont(1, terminalFont());
+            row->setData(0, kPathRole, l.path);
+            row->setData(0, kRowRole, l.range.start.row);
+            row->setData(0, kColRole, l.range.start.column);
+        }
+        file->setExpanded(true);
+    }
+    panel_->setCurrentWidget(refs_);
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    auto *ed = watched ? qobject_cast<EditorWidget *>(watched->parent()) : nullptr;
+    if (!ed || !editors_.values().contains(ed)) return QMainWindow::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease: {
+        // Cmd+click (Ctrl+click off the Mac): go to definition, as PyCharm and
+        // VS Code. Qt reports Cmd as ControlModifier on a Mac.
+        auto *me = static_cast<QMouseEvent *>(event);
+        if (me->button() != Qt::LeftButton || !(me->modifiers() & Qt::ControlModifier) ||
+            !LanguageService::isPythonPath(pathOf(ed)))
+            break;
+        if (event->type() == QEvent::MouseButtonPress)
+            goToDefinition(ed, ed->positionForPoint(me->position()));
+        return true;
+    }
+    case QEvent::ToolTip: {
+        // A diagnostic's message over its row.
+        auto *he = static_cast<QHelpEvent *>(event);
+        const aced::Position p = ed->positionForPoint(he->pos());
+        QStringList lines;
+        for (const auto &d : lang_.diagnostics(pathOf(ed)))
+            if (d.range.start.row <= p.row && p.row <= d.range.end.row && d.severity <= 2)
+                lines << (d.severity == 1 ? tr("Error: %1") : tr("Warning: %1")).arg(d.message);
+        if (lines.isEmpty()) {
+            QToolTip::hideText();
+            break;
+        }
+        QToolTip::showText(he->globalPos(), lines.join('\n'), ed->viewport());
+        return true;
+    }
+    default:
+        break;
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 // --- variable context menu and View Value ----------------------------------
@@ -1750,6 +2146,7 @@ void MainWindow::applyEditorColors(bool dark) {
     palette_ = dark ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
     for (EditorWidget *ed : std::as_const(editors_)) ed->setEditorPalette(palette_);
     for (TerminalTab *t : terminals()) applyTerminalColors(t);
+    for (EditorWidget *ed : std::as_const(editors_)) showDiagnosticBands(ed);
     // The band behind the line the debugger stopped on is the palette's too.
     for (Decoration &d : decorations_) {
         if (!d.editor || !d.highlightId) continue;

@@ -144,6 +144,10 @@ public:
 
     // A path as both sides compare it: absolute, symlinks resolved.
     static QString normalizePath(const QString &path);
+    // A bare interpreter name ("python3") as the path that would run, with
+    // the macOS fallbacks for an app started from the Dock (see the .cpp).
+    // A path is returned as it is. The language server starts this way too.
+    static QString interpreterPath(const QString &name);
 
 Q_SIGNALS:
     void stateChanged(DebugSession::State state);

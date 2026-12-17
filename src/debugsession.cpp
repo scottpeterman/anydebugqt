@@ -66,6 +66,8 @@ QString failureText(const QJsonObject &response) {
 
 }  // namespace
 
+QString DebugSession::interpreterPath(const QString &name) { return resolveInterpreter(name); }
+
 DebugSession::DebugSession(QObject *parent) : QObject(parent) {
     qRegisterMetaType<DebugSession::StackFrame>();
 #ifdef Q_OS_WIN

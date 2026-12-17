@@ -1,0 +1,104 @@
+// src/lspclient.h
+//
+// The wire half of the Language Server Protocol, as DapClient is for DAP:
+// a server process spoken to over its stdin and stdout, JSON-RPC 2.0 inside
+// the same Content-Length framing DAP uses (DapClient::takeMessage and frame
+// do that part for both), and an id -> callback map. What the messages mean
+// for editors is LanguageService's business.
+//
+// THE SERVER is jedi-language-server, run by the PROJECT's interpreter, so
+// Jedi sees the venv's packages: completion and go-to-definition reach into
+// its site-packages. It has no __main__, so it is started through its CLI
+// function with -c rather than with -m.
+//
+// POSITIONS: initialize offers UTF-8 position encoding first (LSP 3.17).
+// aced counts columns in UTF-8 bytes, so with UTF-8 agreed a position goes
+// over the wire unchanged. jedi-language-server agrees. A server that only
+// speaks the default UTF-16 is reported by positionEncoding(); LanguageService
+// then falls back to sending whole documents.
+//
+// Requests the SERVER makes (workspace/configuration and the like) are
+// answered here, minimally, because a server waiting on an answer stalls.
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QObject>
+#include <QProcess>
+#include <QString>
+#include <functional>
+
+class LspClient : public QObject {
+    Q_OBJECT
+
+public:
+    enum class State { Stopped, Starting, Ready, Failed };
+    Q_ENUM(State)
+
+    // Called with the response's result, or with a non-empty error object
+    // ({code, message}) when the request failed or the server went away.
+    using Callback = std::function<void(const QJsonValue &result, const QJsonObject &error)>;
+
+    explicit LspClient(QObject *parent = nullptr);
+    ~LspClient() override;
+
+    // Starts jedi-language-server under `python` with `rootDir` as the
+    // workspace. Stops a running server first. Ready (or Failed) is
+    // announced through stateChanged.
+    void start(const QString &python, const QString &rootDir);
+    // shutdown, then exit, then a kill if the process has not gone in two
+    // seconds. Safe when nothing runs.
+    void stop();
+
+    State state() const { return state_; }
+    QString python() const { return python_; }
+    QString rootDir() const { return root_; }
+    // Why the last start failed or the server ended: for the status bar.
+    QString lastError() const { return lastError_; }
+    // "utf-8" or "utf-16", as agreed at initialize.
+    QString positionEncoding() const { return encoding_; }
+    QJsonObject serverCapabilities() const { return capabilities_; }
+    QString serverName() const { return serverName_; }
+
+    // Only while Ready: before that, the callback is called with an error.
+    int request(const QString &method, const QJsonObject &params, Callback callback);
+    void notify(const QString &method, const QJsonObject &params);
+
+    // file:///... for a path, and back.
+    static QString uriForPath(const QString &path);
+    static QString pathForUri(const QString &uri);
+
+Q_SIGNALS:
+    void stateChanged(LspClient::State state);
+    void notificationReceived(const QString &method, const QJsonObject &params);
+    // stderr and window/logMessage, for the Language Server log.
+    void logMessage(const QString &text);
+    // Every message both ways, as Log Debugger Traffic does for DAP.
+    void traffic(bool outgoing, const QByteArray &json);
+
+private:
+    void setState(State s);
+    void send(const QJsonObject &message);
+    void onReadyRead();
+    void handleMessage(const QJsonObject &msg);
+    void answerServerRequest(const QJsonObject &msg);
+    void failAll(const QString &why);
+    void onFinished(int exitCode, QProcess::ExitStatus status);
+
+    QProcess process_;
+    QByteArray buffer_;
+    QByteArray stderrTail_;
+    State state_ = State::Stopped;
+    QString python_;
+    QString root_;
+    QString lastError_;
+    QString encoding_ = QStringLiteral("utf-16");
+    QString serverName_;
+    QJsonObject capabilities_;
+    QJsonObject initMessage_;  // sent when the process has started
+    int nextId_ = 1;
+    bool stopping_ = false;
+    QHash<int, Callback> pending_;
+};

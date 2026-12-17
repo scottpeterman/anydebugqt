@@ -1,0 +1,115 @@
+// src/languageservice.h
+//
+// The editors' side of the language server: which documents it has open and
+// at what version, their edits as they happen, and the answers turned into
+// paths and aced positions. MainWindow decides what to show; this class only
+// keeps the server and the editors in step and asks it questions.
+//
+// SYNC: every edit reaches the document as an aced::Delta, through a
+// Document listener, and becomes one incremental contentChange. A Delta is
+// already the shape LSP wants: an Insert is "this text at this position", a
+// Remove is "this range, gone", in the coordinates of the document before the
+// change. Changes are gathered and sent together on the next pass of the
+// event loop, and always before a request, so the server answers about the
+// text on screen. With a server that did not agree to UTF-8 positions, whole
+// documents are sent instead, because converting a Remove's columns to UTF-16
+// would need the text it removed from lines that no longer hold it.
+//
+// Python files only (.py, .pyw, .pyi).
+#pragma once
+
+#include <QHash>
+#include <QJsonArray>
+#include <QObject>
+#include <QPointer>
+#include <QTimer>
+#include <QVector>
+#include <functional>
+
+#include "aced/delta.h"
+#include "lspclient.h"
+
+namespace acedqt {
+class EditorWidget;
+}
+
+class LanguageService : public QObject {
+    Q_OBJECT
+
+public:
+    struct Location {
+        QString path;
+        aced::Range range;
+    };
+    struct Diagnostic {
+        aced::Range range;
+        int severity = 1;  // 1 error, 2 warning, 3 information, 4 hint
+        QString message;
+        QString source;  // "jedi", "pyflakes"...
+        QString code;
+    };
+
+    explicit LanguageService(QObject *parent = nullptr);
+    ~LanguageService() override;
+
+    // (Re)starts the server for `rootDir` under `python` (a path or a bare
+    // name). Open editors are re-opened on it once it is ready. Nothing
+    // happens if both are what it already runs with and it has not failed.
+    void start(const QString &python, const QString &rootDir);
+    void stop();
+    LspClient *client() { return &client_; }
+    LspClient::State state() const { return client_.state(); }
+    bool isReady() const { return client_.state() == LspClient::State::Ready; }
+
+    static bool isPythonPath(const QString &path);
+
+    // An editor showing `path`. Ignored for files that are not Python.
+    void addEditor(acedqt::EditorWidget *ed, const QString &path);
+    void removeEditor(acedqt::EditorWidget *ed);
+    // After a rename: closed under the old URI, opened under the new.
+    void renameEditor(acedqt::EditorWidget *ed, const QString &newPath);
+    void editorSaved(acedqt::EditorWidget *ed);
+    bool hasEditor(acedqt::EditorWidget *ed) const { return docs_.contains(ed); }
+
+    // Answers with an empty list when there is none, or when the server is
+    // not ready (with `error` set).
+    using Locations = std::function<void(const QVector<Location> &, const QString &error)>;
+    void definition(acedqt::EditorWidget *ed, aced::Position at, Locations done);
+    void references(acedqt::EditorWidget *ed, aced::Position at, Locations done);
+
+    QVector<Diagnostic> diagnostics(const QString &path) const { return diagnostics_.value(path); }
+    // Every file that has any, for the Problems list.
+    QStringList pathsWithDiagnostics() const;
+
+    // Sends the edits gathered so far. Called before every request.
+    void flush();
+
+Q_SIGNALS:
+    void stateChanged(LspClient::State state);
+    void diagnosticsChanged(const QString &path);
+
+private:
+    struct Doc {
+        QPointer<acedqt::EditorWidget> editor;
+        QString path;
+        QString uri;
+        int version = 0;
+        int listener = -1;
+        bool opened = false;    // didOpen sent to the current server
+        bool fullSync = false;  // a change could not be sent incrementally
+        QJsonArray pending;     // contentChanges not yet sent
+    };
+
+    void openOnServer(Doc &d);
+    void closeOnServer(Doc &d);
+    void onDelta(acedqt::EditorWidget *ed, const aced::Delta &delta);
+    void onNotification(const QString &method, const QJsonObject &params);
+    void positionRequest(const QString &method, acedqt::EditorWidget *ed, aced::Position at,
+                         const QJsonObject &extra, Locations done);
+    QJsonObject textPosition(const Doc &d, aced::Position at) const;
+
+    LspClient client_;
+    QHash<acedqt::EditorWidget *, Doc> docs_;
+    QHash<QString, QVector<Diagnostic>> diagnostics_;  // by path
+    QTimer flushTimer_;
+};

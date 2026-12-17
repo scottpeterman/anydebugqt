@@ -2,41 +2,43 @@
 
 PyCharm's debugger is the reference for how anydebugqt should feel. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
 
-Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko.
+Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phase 1 (projects and recents) is built and tested in the sandbox; not yet tried on the Mac.
 
-## Phase 1: Projects and recents (next)
+## Phase 1: Projects and recents (done)
 
 Make testing easier first: open a folder as a project, and get straight back to recent files and projects. VS Code (`.vscode/`) and PyCharm (`.idea/`) both work this way.
 
 | Feature | Model | Notes |
 |---|---|---|
-| Open Folder as a project | File → Open Folder... (PyCharm: Open) | The project is the folder. Its root is the tree's root and the working directory for runs. |
-| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, and run configurations when Phase 5 lands. `workspace.json` holds per-user state: open tabs and caret positions, breakpoints (path relative to the project, line, later condition), watches, expanded tree folders, the last run target. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. |
-| Breakpoints and watches per project | Both IDEs | They move from app-wide QSettings to `workspace.json`, so each project keeps its own. Breakpoints in files that aren't open are kept and sent at Start. Today they exist only while their tab is open. |
-| Interpreter from the project | Project interpreter (PyCharm), selected interpreter (VS Code) | A `.venv/` or `venv/` in the project root becomes the default Python. Pulled forward from Phase 5's interpreter picker. |
-| Recent files and projects | File → Open Recent | Two lists in QSettings, 10 entries each, with missing paths dropped when the menu opens. Optionally reopen the last project at launch, which is PyCharm's default. |
-| Project tree | Project tool window (PyCharm), Explorer (VS Code) | A left dock, adapted from anyfileqt's `NavPane`; see below. |
-| Debug from the tree | Right-click → Debug 'x.py' | Sets the run target and starts. Until run configurations land, the run target is "this file" and is remembered in `workspace.json`. |
+| Open Folder as a project | File → Open Folder... (PyCharm: Open) | The project is the folder. Its root is the tree's root and the working directory for runs. Loose tabs open at the time stay open and join the project's workspace. |
+| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations when Phase 5 lands. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
+| Watches per project | Both IDEs | In `workspace.json` while a project is open; the app-wide QSettings list applies with no project. |
+| Breakpoints | n/a | Not saved, by choice: they last as long as their tab. |
+| Interpreter and args from the project | Project interpreter (PyCharm), selected interpreter (VS Code) | The toolbar's Python and Args boxes are the project's `interpreter` and `args`, saved as soon as an edit is finished. With the box empty, a `.venv/` or `venv/` in the root is the default, shown as the placeholder. A relative path is resolved against the root. Pulled forward from Phase 5. |
+| Recent files and projects | File → Open Recent | Two lists in QSettings, 10 entries each, with missing paths dropped when the menu opens. The last project reopens at launch (PyCharm's default) unless File → Reopen Last Project at Startup is off; Close Project forgets it. A folder on the command line, or dropped on the Dock icon, opens as the project. |
+| Project tree | Project tool window (PyCharm), Explorer (VS Code) | A left dock, full height, adapted from anyfileqt's `NavPane`; see below. |
+| Debug from the tree | Right-click → Debug 'x.py' | Opens the file and starts it. F5 still runs the current tab: a remembered run target waits for Phase 5's run configurations. |
 
 ### Project tree: what comes from anyfileqt
 
-`app/navpane.{h,cpp}` in anyfileqt (about 760 lines) is copied and adapted, not linked: anyfileqt is an application, not a library. The provenance is noted in the file header, and the licence is the same (GPLv3, same author). If a third app needs this tree, extracting a shared library becomes worth it.
+`app/navpane.{h,cpp}` in anyfileqt (about 760 lines) is copied and adapted as `src/projecttree.{h,cpp}`, not linked: anyfileqt is an application, not a library. The provenance is noted in the file header, and the licence is the same (GPLv3, same author). If a third app needs this tree, extracting a shared library becomes worth it.
 
 Kept as is, because these are the hard parts:
 - Listing on a worker thread in two passes: names first, then a look-ahead for subfolders. A slow folder or a macOS privacy prompt shows one "Loading..." row instead of freezing the window.
 - `QFileSystemWatcher` changes merged into the existing rows, so the tree follows edits on disk without collapsing what was open.
 - `revealPath()`: expands down to a path and selects it. Here it follows the active editor tab, like PyCharm's Always Select Opened File.
-- Natural sort, hidden-file handling, and results delivered through a `QPointer`, so a listing that finishes after the pane has gone does nothing.
+- Natural sort, and results delivered through a `QPointer`, so a listing that finishes after the pane has gone does nothing.
 
 Changed:
 - Files as well as folders, folders first. The `.py` files get a distinct icon.
 - One root, the project folder. Quick access and This PC are dropped, along with volume watching.
-- An exclusion list, editable in `project.json`: `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.anydebugqt`, `*.pyc`, `.DS_Store`.
-- Double-click opens the file. The context menu offers: Debug 'x.py', Open, New File, New Folder, Rename, Delete (to the trash, `QFile::moveToTrash`), Copy Path, Reveal in Finder / Explorer.
+- An exclusion list, editable in `project.json`: `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.anydebugqt`, `*.pyc`, `.DS_Store`, `.idea`, `.vscode`, `.mypy_cache`, `.pytest_cache`. A folder holding only excluded entries has no arrow.
+- Hidden files are shown (a project's `.env` and `.gitignore` are worth seeing); the exclusion list does the hiding, so anyfileqt's hidden-file toggle is dropped.
+- Double-click opens the file. The context menu offers: Debug 'x.py', Open, New File, New Folder, Rename, Delete (to the trash, `QFile::moveToTrash`), Copy Path, Reveal in Finder / Explorer. Renaming or deleting a file or folder with open tabs moves or closes those tabs.
 - Drag and drop file operations are dropped.
-- Takes along the two anyfileqt helpers it uses: natural sort (`naming`) and hidden-file checks (`fsinfo`).
+- Takes along two anyfileqt helpers, in `src/fsutil.*`: natural sort and Reveal in Finder / Explorer.
 
-Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes without collapsing, a stalled look-ahead, an unreadable folder) are ported. New cases cover exclusions, file rows, `.anydebugqt/` round-tripping tabs, breakpoints and watches, and the recent-files lists.
+Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes without collapsing, a stalled look-ahead, an unreadable folder) are ported. New cases cover exclusions, file rows, file operations, restoring expanded folders, `.anydebugqt/` round trips, broken settings files, venv detection, the recent lists, and the window restoring a project, following renames and deletes, and debugging from the tree with the root as working directory.
 
 ## Phase 2: Evaluate and variables
 
@@ -82,7 +84,7 @@ Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes wi
 |---|---|---|---|
 | Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Replaces the Python and Args boxes on the toolbar. Stored in `.anydebugqt/project.json` (Phase 1). |
 | `~` and quoting in parameters | Handled like a shell | n/a | Today `~/.ssh/id_rsa` reaches the script literally (seen in the netmiko run). |
-| Interpreter picker | Lists project venvs and system interpreters | n/a | Look for `venv/` and `.venv/` beside the script and on `PATH`, and check each for debugpy with `-c "import debugpy"`. Offer `pip install debugpy` when it's missing. |
+| Interpreter picker | Lists project venvs and system interpreters | n/a | Phase 1 already defaults to the project root's venv. Add a picker listing it, others beside the script, and those on `PATH`, and check each for debugpy with `-c "import debugpy"`. Offer `pip install debugpy` when it's missing. |
 | Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. |
 | Interactive stdin | The Run/Debug console accepts input | launch `console: integratedTerminal`, answered with `runInTerminal` | Today `internalConsole` closes stdin, so `input()` and `getpass` get EOF. Answering `runInTerminal` with an embedded anytermqt terminal would give real input, colours and curses. |
 | Django, Flask, pytest | Run configuration types | launch `django: true`, `jinja: true`, or `module: pytest` | Later. |

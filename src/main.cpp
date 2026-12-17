@@ -1,6 +1,9 @@
 // src/main.cpp
 //
-//   anydebugqt [script.py ...]     open the files, first one current
+//   anydebugqt [folder | script.py ...]
+//                                  a folder opens as the project; files open
+//                                  in tabs, the first one current. With
+//                                  neither, the last project comes back.
 //   anydebugqt --check             print what it found and exit (smoke test)
 #include <QApplication>
 #include <QCommandLineParser>
@@ -29,8 +32,12 @@ public:
     bool eventFilter(QObject *obj, QEvent *e) override {
         if (e->type() != QEvent::FileOpen) return QObject::eventFilter(obj, e);
         const QString f = static_cast<QFileOpenEvent *>(e)->file();
-        if (window) window->openPath(f);
-        else pending << f;
+        if (!window)
+            pending << f;
+        else if (QFileInfo(f).isDir())
+            window->openProject(f);
+        else
+            window->openPath(f);
         return true;
     }
 };
@@ -51,7 +58,8 @@ int main(int argc, char **argv) {
     cli.addVersionOption();
     QCommandLineOption check("check", "Print the grammar corpus and Qt version, then exit.");
     cli.addOption(check);
-    cli.addPositionalArgument("files", "Python files to open.", "[files...]");
+    cli.addPositionalArgument("paths", "A project folder, or Python files to open.",
+                              "[folder | files...]");
     cli.process(app);
 
     if (cli.isSet(check)) {
@@ -70,8 +78,24 @@ int main(int argc, char **argv) {
 
     MainWindow w;
     fileOpen.window = &w;
-    for (const QString &f : std::as_const(fileOpen.pending)) w.openPath(f);
-    const QStringList files = cli.positionalArguments();
+    QStringList files;
+    QString folder;
+    for (const QString &a : cli.positionalArguments()) {
+        if (QFileInfo(a).isDir())
+            folder = a;  // the last one wins: one project per window
+        else
+            files << a;
+    }
+    if (!folder.isEmpty())
+        w.openProject(folder);
+    else if (files.isEmpty() && fileOpen.pending.isEmpty())
+        w.reopenLastProject();
+    for (const QString &f : std::as_const(fileOpen.pending)) {
+        if (QFileInfo(f).isDir())
+            w.openProject(f);
+        else
+            w.openPath(f);
+    }
     for (const QString &f : files) w.openPath(f);
     if (!files.isEmpty()) w.openPath(files.first());
     w.show();

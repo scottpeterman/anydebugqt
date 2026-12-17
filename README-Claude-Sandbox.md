@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `25 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `45 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -37,14 +37,16 @@ The tests can save screenshots of the window while it is paused:
 ```bash
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests uncaught
+ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests project_screenshot
 ```
 
-These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in) and `/tmp/shot-exception.png`.
+These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, and `/tmp/shot-project.png` (a project open, with the tree following the tab).
 
 ## 4. Traps
 
 - **Never `pkill -f debugpy`.** Its pattern matches the shell command that is running it, and the sandbox shell gets killed. Kill leftover debuggees by PID.
-- **Settings are redirected in tests.** `tests/main.cpp` points `XDG_CONFIG_HOME` and `QSettings` at a temporary directory, so test runs never touch `~/.config/anydebugqt`. A new test that constructs `MainWindow` gets this automatically, but only from that main.
+- **Settings are redirected in tests.** `tests/main.cpp` points `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `QSettings` at a temporary directory, so test runs never touch `~/.config/anydebugqt` or the real trash. The trash cases are Linux-only for that reason: on a Mac they would fill the real Trash.
+- **`MainWindow` does not reopen the last project by itself.** `main.cpp` calls `reopenLastProject()`, so a test window always starts empty. A new test that constructs `MainWindow` gets this automatically, but only from that main.
 - **Mouse events go to `editor->viewport()`, not to the editor.** That is the same rule as in anyeditqt. An event sent to the scroll area itself is dropped without any error.
 - **`repaint()` does not paint offscreen.** Use `grab()`.
 - **Probing debugpy by hand:** a small Python script speaking DAP over a socket is the quickest way to find out what debugpy actually does. That is how both handshake quirks in `src/debugsession.h` were found. Pass a non-empty `arguments` object to `attach`.

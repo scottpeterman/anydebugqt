@@ -1,0 +1,461 @@
+// src/debugsession.cpp
+#include "debugsession.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QProcessEnvironment>
+#include <QTcpServer>
+#include <algorithm>
+
+namespace {
+
+// debugpy needs a moment to open its port after the process starts, and how
+// long varies with the machine and the interpreter. Retry rather than sleep.
+constexpr int kConnectIntervalMs = 100;
+constexpr int kConnectAttempts = 150;  // 15s
+constexpr int kKillAfterMs = 2000;
+
+QVector<DebugSession::Variable> parseVariables(const QJsonArray &arr) {
+    QVector<DebugSession::Variable> out;
+    out.reserve(arr.size());
+    for (const QJsonValue &v : arr) {
+        const QJsonObject o = v.toObject();
+        DebugSession::Variable var;
+        var.name = o.value("name").toString();
+        var.value = o.value("value").toString();
+        var.type = o.value("type").toString();
+        var.evaluateName = o.value("evaluateName").toString();
+        var.ref = o.value("variablesReference").toInt();
+        out.push_back(var);
+    }
+    return out;
+}
+
+QString failureText(const QJsonObject &response) {
+    QString m = response.value("message").toString();
+    const QString fmt =
+        response.value("body").toObject().value("error").toObject().value("format").toString();
+    if (!fmt.isEmpty()) m = fmt;
+    return m.isEmpty() ? QStringLiteral("request failed") : m;
+}
+
+}  // namespace
+
+DebugSession::DebugSession(QObject *parent) : QObject(parent) {
+    qRegisterMetaType<DebugSession::StackFrame>();
+#ifdef Q_OS_WIN
+    python_ = "python";
+#else
+    python_ = "python3";
+#endif
+    connectTimer_.setSingleShot(true);
+    connectTimer_.setInterval(kConnectIntervalMs);
+    connect(&connectTimer_, &QTimer::timeout, this, &DebugSession::tryConnect);
+    killTimer_.setSingleShot(true);
+    killTimer_.setInterval(kKillAfterMs);
+    connect(&killTimer_, &QTimer::timeout, this, [this] {
+        if (process_.state() != QProcess::NotRunning) process_.kill();
+    });
+
+    connect(&client_, &DapClient::connected, this, &DebugSession::onConnected);
+    connect(&client_, &DapClient::connectFailed, this, [this](const QString &) {
+        if (state_ != State::Starting || client_.isConnected()) return;
+        if (process_.state() != QProcess::Running) return;  // finished() reports it
+        if (++connectAttempts_ < kConnectAttempts) {
+            connectTimer_.start();
+        } else {
+            Q_EMIT errorOccurred(tr("could not connect to debugpy on port %1").arg(port_));
+            stop();
+        }
+    });
+    connect(&client_, &DapClient::eventReceived, this, &DebugSession::onEvent);
+    connect(&client_, &DapClient::disconnected, this, [this] {
+        // The adapter going away with the process still up means the session
+        // is over either way; make sure the process follows.
+        if (state_ != State::Idle && !finishing_) stop();
+    });
+    connect(&client_, &DapClient::protocolError, this,
+            [this](const QString &m) { Q_EMIT errorOccurred(tr("DAP: %1").arg(m)); });
+
+    connect(&process_, &QProcess::readyReadStandardOutput, this, [this] {
+        const QString s = outDecoder_.decode(process_.readAllStandardOutput());
+        if (!s.isEmpty()) Q_EMIT output(s, false);
+    });
+    connect(&process_, &QProcess::readyReadStandardError, this, [this] {
+        const QString s = errDecoder_.decode(process_.readAllStandardError());
+        if (s.isEmpty()) return;
+        stderrTail_ = (stderrTail_ + s).right(2000);
+        Q_EMIT output(s, true);
+    });
+    connect(&process_, &QProcess::finished, this,
+            [this](int code, QProcess::ExitStatus) { onProcessFinished(code); });
+    connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        Q_EMIT errorOccurred(tr("could not start %1: %2").arg(python_, process_.errorString()));
+        finish();
+    });
+}
+
+DebugSession::~DebugSession() {
+    // No signals out of a dying object: the window listening may be half gone.
+    blockSignals(true);
+    if (process_.state() != QProcess::NotRunning) {
+        process_.kill();
+        process_.waitForFinished(1000);
+    }
+}
+
+void DebugSession::setPython(const QString &python) {
+    if (!python.trimmed().isEmpty()) python_ = python.trimmed();
+}
+
+void DebugSession::setExceptionFilters(const QStringList &filters) {
+    exceptionFilters_ = filters;
+    if (configured_)
+        client_.request("setExceptionBreakpoints",
+                        QJsonObject{{"filters", QJsonArray::fromStringList(filters)}});
+}
+
+QString DebugSession::normalizePath(const QString &path) {
+    if (path.isEmpty()) return path;
+    const QFileInfo fi(path);
+    const QString c = fi.canonicalFilePath();
+    return c.isEmpty() ? QDir::cleanPath(fi.absoluteFilePath()) : c;
+}
+
+void DebugSession::setState(State s) {
+    if (state_ == s) return;
+    state_ = s;
+    Q_EMIT stateChanged(s);
+}
+
+bool DebugSession::start(const QString &script, const QStringList &args,
+                         const QString &workingDir) {
+    if (state_ != State::Idle) {
+        Q_EMIT errorOccurred(tr("a session is already running"));
+        return false;
+    }
+    const QFileInfo fi(script);
+    if (!fi.isFile()) {
+        Q_EMIT errorOccurred(tr("no such script: %1").arg(script));
+        return false;
+    }
+
+    // A free port, asked of the OS. There is a window between closing this
+    // listener and debugpy binding the port; on a desktop it does not matter.
+    {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHost, 0)) {
+            Q_EMIT errorOccurred(tr("no free local port: %1").arg(probe.errorString()));
+            return false;
+        }
+        port_ = probe.serverPort();
+    }
+
+    QStringList argv;
+    // Silences debugpy's "frozen modules" warning on 3.11+. Older interpreters
+    // ignore -X options they do not know.
+    argv << "-Xfrozen_modules=off" << "-m" << "debugpy" << "--listen"
+         << QStringLiteral("127.0.0.1:%1").arg(port_) << "--wait-for-client"
+         << fi.absoluteFilePath() << args;
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    // Otherwise print() output sits in a pipe buffer until the script ends,
+    // which in a debugger means "until you stop stepping".
+    env.insert("PYTHONUNBUFFERED", "1");
+    env.insert("PYTHONIOENCODING", "utf-8");
+    process_.setProcessEnvironment(env);
+    process_.setWorkingDirectory(workingDir.isEmpty() ? fi.absolutePath() : workingDir);
+    // No console to type into yet, so input() gets EOF at once instead of
+    // blocking on a pipe nobody writes to.
+    process_.setStandardInputFile(QProcess::nullDevice());
+    process_.setProgram(python_);
+    process_.setArguments(argv);
+
+    outDecoder_.resetState();
+    errDecoder_.resetState();
+    stderrTail_.clear();
+    exitCode_ = 0;
+    connectAttempts_ = 0;
+    configured_ = false;
+    finishing_ = false;
+    thread_ = 0;
+    threads_.clear();
+
+    setState(State::Starting);
+    process_.start();
+    connectTimer_.start();
+    return true;
+}
+
+void DebugSession::tryConnect() {
+    if (state_ != State::Starting || client_.isConnected()) return;
+    if (process_.state() != QProcess::Running) {
+        // Still launching: try again shortly. Finished: finished() reports it.
+        if (process_.state() == QProcess::Starting) connectTimer_.start();
+        return;
+    }
+    client_.connectToAdapter(QStringLiteral("127.0.0.1"), port_);
+}
+
+void DebugSession::onConnected() {
+    const QJsonObject init{{"clientID", "anydebugqt"},
+                           {"clientName", "anydebugqt"},
+                           {"adapterID", "debugpy"},
+                           {"pathFormat", "path"},
+                           {"linesStartAt1", true},
+                           {"columnsStartAt1", true},
+                           {"supportsVariableType", true},
+                           {"supportsRunInTerminalRequest", false}};
+    client_.request("initialize", init, [this](const QJsonObject &r) {
+        if (!r.value("success").toBool()) {
+            Q_EMIT errorOccurred(tr("initialize failed: %1").arg(failureText(r)));
+            stop();
+            return;
+        }
+        // Non-empty on purpose; see the header. redirectOutput off because
+        // the process's own pipes already carry stdout and stderr.
+        const QJsonObject attach{{"name", "anydebugqt"},
+                                 {"justMyCode", true},
+                                 {"redirectOutput", false}};
+        client_.request("attach", attach, [this](const QJsonObject &a) {
+            if (!a.value("success").toBool() && !finishing_) {
+                Q_EMIT errorOccurred(tr("attach failed: %1").arg(failureText(a)));
+                stop();
+            }
+        });
+    });
+}
+
+void DebugSession::sendBreakpoints(const QString &path) {
+    const QVector<int> lines = breakpoints_.value(path);
+    QJsonArray bps;
+    for (int l : lines) bps.append(QJsonObject{{"line", l}});
+    const QJsonObject args{{"source", QJsonObject{{"path", path}}},
+                           {"breakpoints", bps},
+                           {"sourceModified", false}};
+    client_.request("setBreakpoints", args, [this, path, lines](const QJsonObject &r) {
+        QVector<BreakpointResult> results;
+        if (r.value("success").toBool()) {
+            const QJsonArray arr = r.value("body").toObject().value("breakpoints").toArray();
+            for (int i = 0; i < lines.size(); ++i) {
+                BreakpointResult br;
+                br.line = lines[i];
+                if (i < arr.size()) {
+                    const QJsonObject o = arr[i].toObject();
+                    br.verified = o.value("verified").toBool();
+                    br.line = o.value("line").toInt(lines[i]);
+                    br.message = o.value("message").toString();
+                }
+                results.push_back(br);
+            }
+        } else {
+            for (int l : lines) results.push_back(BreakpointResult{false, l, failureText(r)});
+        }
+        Q_EMIT breakpointsUpdated(path, lines, results);
+    });
+}
+
+void DebugSession::setBreakpoints(const QString &path, const QVector<int> &lines) {
+    const QString key = normalizePath(path);
+    QVector<int> sorted = lines;
+    std::sort(sorted.begin(), sorted.end());
+    sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+    // An empty list is kept, not removed: it still has to be SENT, or the
+    // adapter keeps the breakpoints the file had before.
+    breakpoints_.insert(key, sorted);
+    if (configured_ && client_.isConnected()) sendBreakpoints(key);
+}
+
+void DebugSession::onEvent(const QString &event, const QJsonObject &body) {
+    if (event == "initialized") {
+        configured_ = true;
+        for (auto it = breakpoints_.cbegin(); it != breakpoints_.cend(); ++it)
+            sendBreakpoints(it.key());
+        client_.request("setExceptionBreakpoints",
+                        QJsonObject{{"filters", QJsonArray::fromStringList(exceptionFilters_)}});
+        client_.request("configurationDone", QJsonObject{}, [this](const QJsonObject &r) {
+            if (!r.value("success").toBool()) {
+                Q_EMIT errorOccurred(tr("configurationDone failed: %1").arg(failureText(r)));
+                return;
+            }
+            // A stop can beat this response; do not overwrite it.
+            if (state_ == State::Starting) setState(State::Running);
+        });
+    } else if (event == "stopped") {
+        const int tid = body.value("threadId").toInt(thread_);
+        const QString reason = body.value("reason").toString();
+        QString desc = body.value("description").toString();
+        if (desc.isEmpty()) desc = body.value("text").toString();
+        thread_ = tid;
+        // For an exception, debugpy's description is only the message
+        // ("division by zero"); exceptionInfo adds the type. Asked first so
+        // stopped() carries the whole thing.
+        auto withDescription = [this, tid, reason](QString desc) {
+            const QJsonObject args{{"threadId", tid}, {"startFrame", 0}, {"levels", 200}};
+            client_.request("stackTrace", args, [this, reason, desc](const QJsonObject &r) {
+            QVector<StackFrame> frames;
+            const QJsonArray arr = r.value("body").toObject().value("stackFrames").toArray();
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                StackFrame f;
+                f.id = o.value("id").toInt();
+                f.name = o.value("name").toString();
+                f.path = normalizePath(o.value("source").toObject().value("path").toString());
+                f.line = o.value("line").toInt();
+                f.column = o.value("column").toInt();
+                frames.push_back(f);
+            }
+            setState(State::Stopped);
+            Q_EMIT stopped(reason, desc, frames);
+            });
+        };
+        if (reason == "exception") {
+            client_.request("exceptionInfo", QJsonObject{{"threadId", tid}},
+                            [withDescription, desc](const QJsonObject &r) {
+                                const QJsonObject b = r.value("body").toObject();
+                                const QString id = b.value("exceptionId").toString();
+                                QString d = b.value("description").toString();
+                                if (d.isEmpty()) d = desc;
+                                withDescription(id.isEmpty() ? d : id + ": " + d);
+                            });
+        } else {
+            withDescription(desc);
+        }
+    } else if (event == "continued") {
+        if (state_ == State::Stopped) {
+            setState(State::Running);
+            Q_EMIT resumed();
+        }
+    } else if (event == "thread") {
+        const int tid = body.value("threadId").toInt();
+        if (body.value("reason").toString() == "started") {
+            if (!threads_.contains(tid)) threads_.push_back(tid);
+        } else {
+            threads_.removeAll(tid);
+        }
+    } else if (event == "output") {
+        const QString cat = body.value("category").toString();
+        if (cat == "telemetry") return;
+        Q_EMIT output(body.value("output").toString(), cat == "stderr");
+    } else if (event == "exited") {
+        exitCode_ = body.value("exitCode").toInt();
+    } else if (event == "terminated") {
+        // The script is done. The process exits on its own; finished() ends
+        // the session. The kill timer covers a process that lingers.
+        finishing_ = true;
+        client_.disconnectFromAdapter();
+        killTimer_.start();
+    }
+}
+
+void DebugSession::stepCommand(const QString &command) {
+    if (state_ != State::Stopped) return;
+    client_.request(command, QJsonObject{{"threadId", thread_}});
+    setState(State::Running);
+    Q_EMIT resumed();
+}
+
+void DebugSession::resume() { stepCommand("continue"); }
+void DebugSession::stepOver() { stepCommand("next"); }
+void DebugSession::stepInto() { stepCommand("stepIn"); }
+void DebugSession::stepOut() { stepCommand("stepOut"); }
+
+void DebugSession::pause() {
+    if (state_ != State::Running) return;
+    const int tid = threads_.isEmpty() ? thread_ : threads_.first();
+    client_.request("pause", QJsonObject{{"threadId", tid}});
+}
+
+void DebugSession::scopes(int frameId, std::function<void(QVector<Variable>)> done) {
+    client_.request("scopes", QJsonObject{{"frameId", frameId}},
+                    [done](const QJsonObject &r) {
+                        QVector<Variable> out;
+                        const QJsonArray arr =
+                            r.value("body").toObject().value("scopes").toArray();
+                        for (const QJsonValue &v : arr) {
+                            const QJsonObject o = v.toObject();
+                            Variable s;
+                            s.name = o.value("name").toString();
+                            s.ref = o.value("variablesReference").toInt();
+                            out.push_back(s);
+                        }
+                        if (done) done(out);
+                    });
+}
+
+void DebugSession::variables(int ref, std::function<void(QVector<Variable>)> done) {
+    client_.request("variables", QJsonObject{{"variablesReference", ref}},
+                    [done](const QJsonObject &r) {
+                        if (done)
+                            done(parseVariables(
+                                r.value("body").toObject().value("variables").toArray()));
+                    });
+}
+
+void DebugSession::evaluate(const QString &expression, int frameId, const QString &context,
+                            std::function<void(EvalResult)> done) {
+    QJsonObject args{{"expression", expression}, {"context", context}};
+    if (frameId > 0) args.insert("frameId", frameId);
+    client_.request("evaluate", args, [done](const QJsonObject &r) {
+        EvalResult e;
+        e.ok = r.value("success").toBool();
+        const QJsonObject b = r.value("body").toObject();
+        if (e.ok) {
+            e.result = b.value("result").toString();
+            e.type = b.value("type").toString();
+            e.ref = b.value("variablesReference").toInt();
+        } else {
+            e.result = failureText(r);
+        }
+        if (done) done(e);
+    });
+}
+
+void DebugSession::stop() {
+    if (state_ == State::Idle) return;
+    finishing_ = true;
+    connectTimer_.stop();
+    if (client_.isConnected()) {
+        client_.request("disconnect", QJsonObject{{"terminateDebuggee", true}});
+        killTimer_.start();
+    } else if (process_.state() != QProcess::NotRunning) {
+        process_.kill();
+    } else {
+        finish();
+    }
+}
+
+void DebugSession::onProcessFinished(int exitCode) {
+    // Whatever is left in the pipes, before saying it is over.
+    const QString out = outDecoder_.decode(process_.readAllStandardOutput());
+    if (!out.isEmpty()) Q_EMIT output(out, false);
+    const QString err = errDecoder_.decode(process_.readAllStandardError());
+    if (!err.isEmpty()) {
+        stderrTail_ = (stderrTail_ + err).right(2000);
+        Q_EMIT output(err, true);
+    }
+    if (state_ == State::Starting && !configured_ && !finishing_) {
+        QString why = stderrTail_.trimmed();
+        if (why.contains("No module named debugpy"))
+            why = tr("debugpy is not installed for %1 (pip install debugpy)").arg(python_);
+        Q_EMIT errorOccurred(tr("the debuggee exited before the debugger attached: %1")
+                                 .arg(why.isEmpty() ? tr("exit code %1").arg(exitCode) : why));
+    }
+    if (exitCode_ == 0) exitCode_ = exitCode;
+    finish();
+}
+
+void DebugSession::finish() {
+    if (state_ == State::Idle) return;
+    connectTimer_.stop();
+    killTimer_.stop();
+    client_.disconnectFromAdapter();
+    configured_ = false;
+    threads_.clear();
+    thread_ = 0;
+    setState(State::Idle);
+    Q_EMIT terminated(exitCode_);
+}

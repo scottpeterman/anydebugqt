@@ -1,0 +1,270 @@
+// tests/test_session.cpp
+//
+// DebugSession against a real debugpy. Not mocked: the point is to hold the
+// handshake, the stop flow and stepping to what debugpy actually does, which
+// is where every surprise in this protocol has come from.
+//
+// sample.py, by line:
+//    1 def add(a, b):          11         s = add(s, i)
+//    2     total = a + b       12     print("done", s)
+//    3     return total        13     return s
+//    6 def main():             16 if __name__ == "__main__":
+//    7     items = [1, 2, 3]   17     main()
+//   10     for i in items:
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+
+#include "debugsession.h"
+#include "testutil.h"
+
+namespace {
+
+struct Recorder {
+    QVector<DebugSession::StackFrame> frames;
+    QString reason;
+    QString description;
+    int stops = 0;
+    bool terminated = false;
+    int exitCode = -1;
+    QString out;
+    QStringList errors;
+    QVector<DebugSession::BreakpointResult> bpResults;
+
+    explicit Recorder(DebugSession &s) {
+        QObject::connect(&s, &DebugSession::stopped,
+                         [this](const QString &r, const QString &d,
+                                const QVector<DebugSession::StackFrame> &f) {
+                             reason = r;
+                             description = d;
+                             frames = f;
+                             ++stops;
+                         });
+        QObject::connect(&s, &DebugSession::terminated, [this](int code) {
+            terminated = true;
+            exitCode = code;
+        });
+        QObject::connect(&s, &DebugSession::output,
+                         [this](const QString &t, bool) { out += t; });
+        QObject::connect(&s, &DebugSession::errorOccurred,
+                         [this](const QString &e) { errors << e; });
+        QObject::connect(&s, &DebugSession::breakpointsUpdated,
+                         [this](const QString &, const QVector<int> &,
+                                const QVector<DebugSession::BreakpointResult> &r) {
+                             bpResults = r;
+                         });
+    }
+    bool waitStop(int n, int ms = 30000) {
+        return waitFor([&] { return stops >= n; }, ms);
+    }
+};
+
+QVector<DebugSession::Variable> fetchVariables(DebugSession &s, int ref) {
+    QVector<DebugSession::Variable> got;
+    bool done = false;
+    s.variables(ref, [&](QVector<DebugSession::Variable> v) {
+        got = v;
+        done = true;
+    });
+    waitFor([&] { return done; }, 10000);
+    return got;
+}
+
+QVector<DebugSession::Variable> fetchLocals(DebugSession &s, int frameId) {
+    QVector<DebugSession::Variable> scopes;
+    bool done = false;
+    s.scopes(frameId, [&](QVector<DebugSession::Variable> v) {
+        scopes = v;
+        done = true;
+    });
+    if (!waitFor([&] { return done; }, 10000) || scopes.isEmpty()) return {};
+    return fetchVariables(s, scopes.first().ref);
+}
+
+const DebugSession::Variable *find(const QVector<DebugSession::Variable> &vars, const char *name) {
+    for (const auto &v : vars)
+        if (v.name == QLatin1String(name)) return &v;
+    return nullptr;
+}
+
+DebugSession::EvalResult eval(DebugSession &s, const QString &expr, int frameId) {
+    DebugSession::EvalResult r;
+    bool done = false;
+    s.evaluate(expr, frameId, "watch", [&](DebugSession::EvalResult e) {
+        r = e;
+        done = true;
+    });
+    waitFor([&] { return done; }, 10000);
+    return r;
+}
+
+}  // namespace
+
+TEST(session_stops_at_a_breakpoint_and_reads_variables) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    const QString script = fixture("sample.py");
+    s.setBreakpoints(script, {11});
+    CHECK(s.start(script));
+    CHECK(rec.waitStop(1));
+    CHECK_EQ(rec.reason.toStdString(), std::string("breakpoint"));
+    CHECK(!rec.frames.isEmpty());
+    if (rec.frames.isEmpty()) { s.stop(); return; }
+    CHECK_EQ(rec.frames[0].line, 11);
+    CHECK_EQ(rec.frames[0].name.toStdString(), std::string("main"));
+    CHECK_EQ(rec.frames[0].path.toStdString(),
+             DebugSession::normalizePath(script).toStdString());
+    CHECK(s.state() == DebugSession::State::Stopped);
+
+    const auto locals = fetchLocals(s, rec.frames[0].id);
+    const auto *items = find(locals, "items");
+    CHECK(items != nullptr);
+    if (items) {
+        CHECK_EQ(items->value.toStdString(), std::string("[1, 2, 3]"));
+        CHECK(items->ref > 0);
+        // Children of a list: its elements, plus debugpy's "len()" entry.
+        const auto kids = fetchVariables(s, items->ref);
+        CHECK(find(kids, "0") != nullptr);
+        CHECK(find(kids, "2") != nullptr);
+    }
+    const auto r = eval(s, "s + 100", rec.frames[0].id);
+    CHECK(r.ok);
+    CHECK_EQ(r.result.toStdString(), std::string("100"));
+    const auto bad = eval(s, "no_such_name", rec.frames[0].id);
+    CHECK(!bad.ok);
+    CHECK(bad.result.contains("no_such_name"));
+
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+    CHECK(s.state() == DebugSession::State::Idle);
+}
+
+TEST(session_steps_in_out_and_continues_to_the_end) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    const QString script = fixture("sample.py");
+    s.setBreakpoints(script, {11});
+    CHECK(s.start(script));
+    CHECK(rec.waitStop(1));
+    if (rec.frames.isEmpty()) { s.stop(); return; }
+
+    s.stepInto();
+    CHECK(rec.waitStop(2));
+    CHECK_EQ(rec.frames.value(0).name.toStdString(), std::string("add"));
+    CHECK_EQ(rec.frames.value(0).line, 2);
+    CHECK(rec.frames.size() >= 2);  // add <- main <- <module>
+
+    s.stepOver();
+    CHECK(rec.waitStop(3));
+    CHECK_EQ(rec.frames.value(0).line, 3);
+
+    s.stepOut();
+    CHECK(rec.waitStop(4));
+    CHECK_EQ(rec.frames.value(0).name.toStdString(), std::string("main"));
+
+    // Back round the loop to the same breakpoint, one iteration on.
+    s.resume();
+    CHECK(rec.waitStop(5));
+    CHECK_EQ(rec.frames.value(0).line, 11);
+    CHECK_EQ(eval(s, "s", rec.frames.value(0).id).result.toStdString(), std::string("1"));
+
+    // Clear it while paused; the script then runs to the end.
+    s.setBreakpoints(script, {});
+    s.resume();
+    CHECK(waitFor([&] { return rec.terminated; }, 30000));
+    CHECK_EQ(rec.exitCode, 0);
+    CHECK(rec.out.contains("done 6"));
+    CHECK_EQ(rec.stops, 5);
+    CHECK(rec.errors.isEmpty());
+}
+
+TEST(a_breakpoint_on_a_blank_line_is_moved_by_the_adapter) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    const QString script = fixture("sample.py");
+    s.setBreakpoints(script, {4});
+    CHECK(s.start(script));
+    CHECK(waitFor([&] { return !rec.bpResults.isEmpty(); }, 30000));
+    if (!rec.bpResults.isEmpty()) {
+        CHECK(rec.bpResults[0].verified);
+        CHECK(rec.bpResults[0].line != 4);
+    }
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+}
+
+TEST(an_uncaught_exception_stops_with_reason_exception) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    CHECK(s.start(fixture("raise.py")));
+    CHECK(rec.waitStop(1));
+    CHECK_EQ(rec.reason.toStdString(), std::string("exception"));
+    CHECK_EQ(rec.frames.value(0).line, 2);
+    CHECK(rec.description.contains("ZeroDivisionError"));
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+}
+
+TEST(stop_while_running_ends_the_process) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    // No breakpoints and a script that never ends on its own.
+    QTemporaryDir dir;
+    const QString script = dir.filePath("spin.py");
+    {
+        QFile f(script);
+        f.open(QIODevice::WriteOnly);
+        f.write("import time\nwhile True:\n    time.sleep(0.05)\n");
+    }
+    CHECK(s.start(script));
+    CHECK(waitFor([&] { return s.state() == DebugSession::State::Running; }, 30000));
+    s.pause();
+    CHECK(rec.waitStop(1));
+    CHECK_EQ(rec.reason.toStdString(), std::string("pause"));
+    s.resume();
+    CHECK(waitFor([&] { return s.state() == DebugSession::State::Running; }, 5000));
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+    CHECK(s.state() == DebugSession::State::Idle);
+}
+
+TEST(a_missing_interpreter_is_reported_and_ends_the_session) {
+    DebugSession s;
+    s.setPython("/nonexistent/python3");
+    Recorder rec(s);
+    s.start(fixture("sample.py"));
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+    CHECK(!rec.errors.isEmpty());
+    CHECK(rec.errors.value(0).contains("could not start"));
+    CHECK(s.state() == DebugSession::State::Idle);
+}
+
+TEST(an_interpreter_without_debugpy_says_so) {
+    // python3 -I ignores user site-packages and PYTHON* variables, which is
+    // where a pip --user debugpy lives. Not every machine has debugpy only
+    // there, so this checks the message only when the import actually fails.
+    QTemporaryDir dir;
+    const QString shim = dir.filePath("nodebugpy");
+    {
+        QFile f(shim);
+        f.open(QIODevice::WriteOnly);
+        f.write("#!/bin/sh\nexec " + testPython().toUtf8() +
+                " -c 'import sys; sys.stderr.write(\"No module named debugpy\\n\"); sys.exit(1)'\n");
+        f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+    }
+#ifdef Q_OS_WIN
+    return;  // no sh shim on Windows
+#endif
+    DebugSession s;
+    s.setPython(shim);
+    Recorder rec(s);
+    s.start(fixture("sample.py"));
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+    CHECK(!rec.errors.isEmpty());
+    CHECK(rec.errors.join("\n").contains("debugpy is not installed"));
+}

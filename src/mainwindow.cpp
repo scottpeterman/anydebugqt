@@ -1,0 +1,820 @@
+// src/mainwindow.cpp
+#include "mainwindow.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QDockWidget>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QHeaderView>
+#include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QScrollBar>
+#include <QSettings>
+#include <QShortcut>
+#include <QStatusBar>
+#include <QTabWidget>
+#include <QTextCursor>
+#include <QToolBar>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include "aced/grammar.h"
+#include "grammarpath.h"
+
+#ifndef ANYDEBUG_VERSION
+#define ANYDEBUG_VERSION "dev"
+#endif
+
+using acedqt::EditorWidget;
+using LM = acedqt::EditorWidget::LineMarker;
+
+namespace {
+
+constexpr int kRefRole = Qt::UserRole + 1;
+constexpr int kLoadedRole = Qt::UserRole + 2;
+constexpr int kFrameRole = Qt::UserRole + 3;
+const char *kPlaceholder = "\u2026";  // the dummy child that makes an item expandable
+
+bool rowHas(const EditorWidget *ed, LM kind, int row) {
+    const std::vector<int> rows = ed->lineMarkerRows(kind);
+    return std::binary_search(rows.begin(), rows.end(), row);
+}
+
+}  // namespace
+
+MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
+    setObjectName("anydebugqt");
+    resize(1280, 820);
+
+    grammar_ = std::make_unique<aced::Grammar>();
+    const QString corpus = findGrammarCorpus();
+    if (corpus.isEmpty() || !grammar_->loadFile(corpus.toStdString())) grammar_.reset();
+
+    tabs_ = new QTabWidget(this);
+    tabs_->setDocumentMode(true);
+    tabs_->setTabsClosable(true);
+    tabs_->setMovable(true);
+    setCentralWidget(tabs_);
+    connect(tabs_, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] {
+        updateTitle();
+        updateActions();
+    });
+
+    bpTimer_.setSingleShot(true);
+    bpTimer_.setInterval(150);
+    connect(&bpTimer_, &QTimer::timeout, this, &MainWindow::flushBreakpoints);
+
+    buildActions();
+    buildDocks();
+
+    stateLabel_ = new QLabel(tr("Idle"), this);
+    statusBar()->addPermanentWidget(stateLabel_);
+    if (!grammar_) statusBar()->showMessage(tr("No grammar corpus found: no syntax colouring"));
+
+    connect(&session_, &DebugSession::stateChanged, this, &MainWindow::onStateChanged);
+    connect(&session_, &DebugSession::stopped, this, &MainWindow::onStopped);
+    connect(&session_, &DebugSession::resumed, this, &MainWindow::onResumed);
+    connect(&session_, &DebugSession::terminated, this, &MainWindow::onTerminated);
+    connect(&session_, &DebugSession::output, this, &MainWindow::appendConsole);
+    connect(&session_, &DebugSession::errorOccurred, this, [this](const QString &m) {
+        appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
+        statusBar()->showMessage(m, 8000);
+    });
+    connect(&session_, &DebugSession::breakpointsUpdated, this,
+            &MainWindow::onBreakpointsUpdated);
+
+    loadSettings();
+    updateActions();
+    updateTitle();
+}
+
+MainWindow::~MainWindow() {
+    // The session's process must not outlive the window, and its signals must
+    // not reach widgets that are being torn down.
+    session_.disconnect(this);
+    bpTimer_.stop();
+}
+
+// --- construction ----------------------------------------------------------
+
+void MainWindow::buildActions() {
+    QMenu *file = menuBar()->addMenu(tr("&File"));
+    openAct_ = file->addAction(tr("&Open..."), this, &MainWindow::openDialog);
+    openAct_->setShortcut(QKeySequence::Open);
+    saveAct_ = file->addAction(tr("&Save"), this, [this] {
+        if (EditorWidget *ed = currentEditor()) saveEditor(ed);
+    });
+    saveAct_->setShortcut(QKeySequence::Save);
+    file->addSeparator();
+    QAction *quit = file->addAction(tr("&Quit"), this, &QWidget::close);
+    quit->setShortcut(QKeySequence::Quit);
+
+    QMenu *debug = menuBar()->addMenu(tr("&Debug"));
+    auto add = [&](QAction **slot, const QString &text, const QString &name,
+                   const QKeySequence &key, auto fn) {
+        *slot = debug->addAction(text, this, fn);
+        (*slot)->setObjectName(name);
+        (*slot)->setShortcut(key);
+        (*slot)->setShortcutContext(Qt::ApplicationShortcut);
+    };
+    add(&startAct_, tr("&Start / Continue"), "start", QKeySequence(Qt::Key_F5),
+        [this] { startOrContinue(); });
+    add(&pauseAct_, tr("&Pause"), "pause", QKeySequence(Qt::Key_F6),
+        [this] { session_.pause(); });
+    add(&stopAct_, tr("S&top"), "stop", QKeySequence(Qt::SHIFT | Qt::Key_F5),
+        [this] { stopDebugging(); });
+    debug->addSeparator();
+    add(&overAct_, tr("Step &Over"), "stepOver", QKeySequence(Qt::Key_F10),
+        [this] { session_.stepOver(); });
+    add(&intoAct_, tr("Step &Into"), "stepInto", QKeySequence(Qt::Key_F11),
+        [this] { session_.stepInto(); });
+    add(&outAct_, tr("Step O&ut"), "stepOut", QKeySequence(Qt::SHIFT | Qt::Key_F11),
+        [this] { session_.stepOut(); });
+    debug->addSeparator();
+    add(&bpAct_, tr("Toggle &Breakpoint"), "toggleBreakpoint", QKeySequence(Qt::Key_F9),
+        [this] {
+            if (EditorWidget *ed = currentEditor()) toggleBreakpoint(ed, ed->cursor().row);
+        });
+    debug->addSeparator();
+    QAction *raised = debug->addAction(tr("Break on &Raised Exceptions"));
+    raised->setCheckable(true);
+    raised->setObjectName("breakOnRaised");
+    connect(raised, &QAction::toggled, this, [this](bool on) {
+        session_.setExceptionFilters(on ? QStringList{"raised", "uncaught"}
+                                        : QStringList{"uncaught"});
+    });
+
+    QMenu *view = menuBar()->addMenu(tr("&View"));
+    view->setObjectName("viewMenu");
+
+    QMenu *help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(tr("&About anydebugqt"), this, [this] {
+        QMessageBox::about(
+            this, tr("About anydebugqt"),
+            tr("<h3>anydebugqt %1</h3>"
+               "<p>A Qt front end for debugging Python, built on the anyeditqt "
+               "editor widget and the Debug Adapter Protocol, with debugpy as "
+               "the debugger.</p>"
+               "<p>Copyright (C) 2026 Scott Peterman. GPLv3.</p>")
+                .arg(QStringLiteral(ANYDEBUG_VERSION)));
+    });
+    help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+
+    QToolBar *tb = addToolBar(tr("Debug"));
+    tb->setObjectName("debugToolbar");
+    tb->setMovable(false);
+    tb->addWidget(new QLabel(tr(" Python: "), tb));
+    pythonEdit_ = new QLineEdit(tb);
+    pythonEdit_->setObjectName("python");
+    pythonEdit_->setPlaceholderText(session_.python());
+    pythonEdit_->setToolTip(tr("Interpreter to run the script with. debugpy must be "
+                               "importable from it."));
+    pythonEdit_->setMaximumWidth(220);
+    tb->addWidget(pythonEdit_);
+    tb->addWidget(new QLabel(tr("  Args: "), tb));
+    argsEdit_ = new QLineEdit(tb);
+    argsEdit_->setObjectName("args");
+    argsEdit_->setPlaceholderText(tr("script arguments"));
+    argsEdit_->setMaximumWidth(260);
+    tb->addWidget(argsEdit_);
+    tb->addSeparator();
+    for (QAction *a : {startAct_, pauseAct_, stopAct_}) tb->addAction(a);
+    tb->addSeparator();
+    for (QAction *a : {overAct_, intoAct_, outAct_}) tb->addAction(a);
+    tb->addSeparator();
+    tb->addAction(bpAct_);
+}
+
+void MainWindow::buildDocks() {
+    QMenu *view = menuBar()->findChild<QMenu *>("viewMenu");
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    auto dock = [&](const QString &title, const QString &name, QWidget *w,
+                    Qt::DockWidgetArea area) {
+        auto *d = new QDockWidget(title, this);
+        d->setObjectName(name);
+        d->setWidget(w);
+        // Vertical: docks added to the same side stack top to bottom, all
+        // visible at once, rather than becoming tabs.
+        addDockWidget(area, d, Qt::Vertical);
+        if (view) view->addAction(d->toggleViewAction());
+        return d;
+    };
+
+    stack_ = new QListWidget(this);
+    stack_->setObjectName("callStack");
+    connect(stack_, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row >= 0 && row < frames_.size()) selectFrame(row);
+    });
+
+    vars_ = new QTreeWidget(this);
+    vars_->setObjectName("variables");
+    vars_->setColumnCount(3);
+    vars_->setHeaderLabels({tr("Name"), tr("Value"), tr("Type")});
+    vars_->header()->setStretchLastSection(false);
+    vars_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    vars_->setUniformRowHeights(true);
+    connect(vars_, &QTreeWidget::itemExpanded, this, &MainWindow::fillChildren);
+
+    auto *watchBox = new QWidget(this);
+    auto *wl = new QVBoxLayout(watchBox);
+    wl->setContentsMargins(0, 0, 0, 0);
+    wl->setSpacing(2);
+    watch_ = new QTreeWidget(watchBox);
+    watch_->setObjectName("watch");
+    watch_->setColumnCount(3);
+    watch_->setHeaderLabels({tr("Expression"), tr("Value"), tr("Type")});
+    watch_->header()->setStretchLastSection(false);
+    watch_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    connect(watch_, &QTreeWidget::itemExpanded, this, &MainWindow::fillChildren);
+    connect(watch_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
+        if (col == 0 && !it->parent()) evaluateWatch(it);
+    });
+    auto *del = new QShortcut(QKeySequence::Delete, watch_);
+    del->setContext(Qt::WidgetShortcut);
+    connect(del, &QShortcut::activated, this, [this] {
+        QTreeWidgetItem *it = watch_->currentItem();
+        while (it && it->parent()) it = it->parent();
+        if (!it) return;
+        ++watchGen_;  // its answers may still be in flight
+        delete it;
+        saveSettings();
+    });
+    watchInput_ = new QLineEdit(watchBox);
+    watchInput_->setObjectName("watchInput");
+    watchInput_->setPlaceholderText(tr("Add watch expression and press Enter"));
+    connect(watchInput_, &QLineEdit::returnPressed, this, [this] {
+        addWatch(watchInput_->text());
+        watchInput_->clear();
+    });
+    wl->addWidget(watch_);
+    wl->addWidget(watchInput_);
+    // Right column, top to bottom: what is in scope, what is being watched,
+    // how execution got here.
+    QDockWidget *varsDock = dock(tr("Variables"), "variablesDock", vars_, Qt::RightDockWidgetArea);
+    QDockWidget *watchDock = dock(tr("Watch"), "watchDock", watchBox, Qt::RightDockWidgetArea);
+    QDockWidget *stackDock = dock(tr("Call Stack"), "callStackDock", stack_, Qt::RightDockWidgetArea);
+
+    auto *consoleBox = new QWidget(this);
+    auto *cl = new QVBoxLayout(consoleBox);
+    cl->setContentsMargins(0, 0, 0, 0);
+    cl->setSpacing(2);
+    console_ = new QPlainTextEdit(consoleBox);
+    console_->setObjectName("console");
+    console_->setReadOnly(true);
+    console_->setFont(mono);
+    console_->setMaximumBlockCount(20000);
+    replInput_ = new QLineEdit(consoleBox);
+    replInput_->setObjectName("repl");
+    replInput_->setFont(mono);
+    replInput_->setPlaceholderText(tr("Evaluate in the selected frame (while paused)"));
+    connect(replInput_, &QLineEdit::returnPressed, this, &MainWindow::runRepl);
+    cl->addWidget(console_);
+    cl->addWidget(replInput_);
+    dock(tr("Console"), "consoleDock", consoleBox, Qt::BottomDockWidgetArea);
+    resizeDocks({varsDock}, {460}, Qt::Horizontal);
+    resizeDocks({varsDock, watchDock, stackDock}, {320, 160, 150}, Qt::Vertical);
+}
+
+void MainWindow::loadSettings() {
+    QSettings s("anydebugqt", "anydebugqt");
+    pythonEdit_->setText(s.value("python").toString());
+    argsEdit_->setText(s.value("args").toString());
+    const QStringList watches = s.value("watches").toStringList();
+    for (const QString &w : watches) addWatch(w);
+    if (s.contains("geometry")) restoreGeometry(s.value("geometry").toByteArray());
+    if (s.contains("state")) restoreState(s.value("state").toByteArray());
+}
+
+void MainWindow::saveSettings() {
+    QSettings s("anydebugqt", "anydebugqt");
+    s.setValue("python", pythonEdit_->text());
+    s.setValue("args", argsEdit_->text());
+    QStringList watches;
+    for (int i = 0; i < watch_->topLevelItemCount(); ++i)
+        watches << watch_->topLevelItem(i)->text(0);
+    s.setValue("watches", watches);
+}
+
+void MainWindow::closeEvent(QCloseEvent *e) {
+    QStringList dirty;
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto *ed = qobject_cast<EditorWidget *>(tabs_->widget(i));
+        if (ed && ed->isModified()) dirty << tabs_->tabText(i);
+    }
+    if (!dirty.isEmpty()) {
+        const auto b = QMessageBox::question(
+            this, tr("Unsaved changes"),
+            tr("Discard unsaved changes to %1?").arg(dirty.join(", ")),
+            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (b != QMessageBox::Discard) {
+            e->ignore();
+            return;
+        }
+    }
+    session_.stop();
+    QSettings s("anydebugqt", "anydebugqt");
+    s.setValue("geometry", saveGeometry());
+    s.setValue("state", saveState());
+    saveSettings();
+    e->accept();
+}
+
+// --- files -----------------------------------------------------------------
+
+EditorWidget *MainWindow::editorForPath(const QString &path) const {
+    return editors_.value(DebugSession::normalizePath(path), nullptr);
+}
+
+EditorWidget *MainWindow::currentEditor() const {
+    return qobject_cast<EditorWidget *>(tabs_->currentWidget());
+}
+
+QString MainWindow::pathOf(EditorWidget *ed) const { return editors_.key(ed); }
+
+EditorWidget *MainWindow::openPath(const QString &path) {
+    const QString key = DebugSession::normalizePath(path);
+    if (EditorWidget *ed = editors_.value(key, nullptr)) {
+        tabs_->setCurrentWidget(ed);
+        return ed;
+    }
+    auto *ed = new EditorWidget(tabs_);
+    ed->setEditorPalette(palette_);
+    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    ed->setEditorFont(mono);
+    if (grammar_) ed->setGrammar(grammar_.get());
+    QString err;
+    if (!ed->openFile(key, &err)) {
+        delete ed;
+        appendConsole(tr("[anydebugqt] cannot open %1: %2\n").arg(path, err), true);
+        return nullptr;
+    }
+    ed->setMarkerLaneVisible(true);
+    editors_.insert(key, ed);
+    const int idx = tabs_->addTab(ed, QFileInfo(key).fileName());
+    tabs_->setTabToolTip(idx, key);
+    tabs_->setCurrentIndex(idx);
+
+    connect(ed, &EditorWidget::markerLaneClicked, this,
+            [this, ed](int row, Qt::KeyboardModifiers) { toggleBreakpoint(ed, row); });
+    connect(ed, &EditorWidget::lineMarkersChanged, this, [this, ed] { onMarkersChanged(ed); });
+    connect(ed, &EditorWidget::modifiedChanged, this, [this, ed](bool m) {
+        const int i = tabs_->indexOf(ed);
+        if (i >= 0) tabs_->setTabText(i, QFileInfo(pathOf(ed)).fileName() + (m ? " *" : ""));
+        updateTitle();
+    });
+    updateActions();
+    return ed;
+}
+
+void MainWindow::openDialog() {
+    const QString start = currentEditor() ? QFileInfo(pathOf(currentEditor())).absolutePath()
+                                          : QString();
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, tr("Open"), start, tr("Python (*.py *.pyw);;All files (*)"));
+    for (const QString &f : files) openPath(f);
+}
+
+bool MainWindow::saveEditor(EditorWidget *ed) {
+    QString err;
+    if (!ed->saveFile(pathOf(ed), &err)) {
+        appendConsole(tr("[anydebugqt] save failed: %1\n").arg(err), true);
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::closeTab(int index) {
+    auto *ed = qobject_cast<EditorWidget *>(tabs_->widget(index));
+    if (!ed) return;
+    if (ed->isModified()) {
+        const auto b = QMessageBox::question(
+            this, tr("Unsaved changes"),
+            tr("Discard unsaved changes to %1?").arg(tabs_->tabText(index)),
+            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (b != QMessageBox::Discard) return;
+    }
+    const QString path = pathOf(ed);
+    bpDirty_.remove(ed);
+    editors_.remove(path);
+    // Its breakpoints go with it, on the adapter too.
+    session_.setBreakpoints(path, {});
+    tabs_->removeTab(index);
+    ed->deleteLater();
+    updateActions();
+}
+
+// --- breakpoints -----------------------------------------------------------
+
+QVector<int> MainWindow::breakpointLines(const EditorWidget *ed) {
+    QVector<int> rows;
+    for (int r : ed->lineMarkerRows(LM::Breakpoint)) rows << r;
+    for (int r : ed->lineMarkerRows(LM::UnverifiedBreakpoint)) rows << r;
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    return rows;
+}
+
+void MainWindow::toggleBreakpoint(EditorWidget *ed, int row) {
+    if (!ed || row < 0) return;
+    const bool has = rowHas(ed, LM::Breakpoint, row) || rowHas(ed, LM::UnverifiedBreakpoint, row)
+                     || rowHas(ed, LM::DisabledBreakpoint, row);
+    if (!has) {
+        ed->addLineMarker(row, LM::Breakpoint);
+        return;
+    }
+    // Every marker on the row except the execution arrow, which is ours.
+    QSet<int> exec;
+    for (const Decoration &d : decorations_)
+        if (d.editor == ed && d.markerId) exec.insert(d.markerId);
+    for (int id : ed->lineMarkersOnRow(row))
+        if (!exec.contains(id)) ed->removeLineMarker(id);
+}
+
+void MainWindow::onMarkersChanged(EditorWidget *ed) {
+    if (syncingMarkers_) return;
+    bpDirty_.insert(ed);
+    bpTimer_.start();
+}
+
+void MainWindow::flushBreakpoints() {
+    const auto dirty = bpDirty_;
+    bpDirty_.clear();
+    for (EditorWidget *ed : dirty) {
+        const QString path = pathOf(ed);
+        if (path.isEmpty()) continue;
+        QVector<int> lines;
+        for (int r : breakpointLines(ed)) lines << r + 1;
+        // Only the set of lines matters to the adapter. Sending an unchanged
+        // set again (an edit moved no breakpoint, or an execution arrow came
+        // and went) is harmless but noisy in a protocol log, so skip it.
+        if (session_.breakpoints().value(path) == lines) continue;
+        session_.setBreakpoints(path, lines);
+    }
+}
+
+void MainWindow::onBreakpointsUpdated(const QString &path, const QVector<int> &requested,
+                                      const QVector<DebugSession::BreakpointResult> &results) {
+    EditorWidget *ed = editors_.value(path, nullptr);
+    if (!ed) return;
+    // Results answer the request that was sent; if the user has edited the
+    // breakpoints since, a newer request is on its way and this one is stale.
+    QVector<int> now;
+    for (int r : breakpointLines(ed)) now << r + 1;
+    if (now != requested) return;
+
+    bool moved = false;
+    syncingMarkers_ = true;
+    for (int i = 0; i < requested.size() && i < results.size(); ++i) {
+        const int row = requested[i] - 1;
+        const auto &res = results[i];
+        const LM kind = res.verified ? LM::Breakpoint : LM::UnverifiedBreakpoint;
+        QVector<int> ids;
+        for (int id : ed->lineMarkersOnRow(row)) {
+            bool isExec = false;
+            for (const Decoration &d : decorations_)
+                if (d.editor == ed && d.markerId == id) isExec = true;
+            if (!isExec) ids << id;
+        }
+        if (res.line > 0 && res.line != requested[i]) {
+            // The adapter moved it (a blank line goes to the next statement).
+            // Follow it, so the dot is where the debugger will stop.
+            for (int id : ids) ed->removeLineMarker(id);
+            const auto there = breakpointLines(ed);
+            if (!std::binary_search(there.begin(), there.end(), res.line - 1))
+                ed->addLineMarker(res.line - 1, kind);
+            moved = true;
+        } else {
+            for (int id : ids) ed->setLineMarkerKind(id, kind);
+        }
+    }
+    syncingMarkers_ = false;
+    if (moved) onMarkersChanged(ed);
+}
+
+void MainWindow::resetBreakpointKinds() {
+    syncingMarkers_ = true;
+    for (EditorWidget *ed : std::as_const(editors_)) {
+        for (int row : ed->lineMarkerRows(LM::UnverifiedBreakpoint))
+            for (int id : ed->lineMarkersOnRow(row)) ed->setLineMarkerKind(id, LM::Breakpoint);
+    }
+    syncingMarkers_ = false;
+}
+
+// --- running ---------------------------------------------------------------
+
+void MainWindow::startOrContinue() {
+    if (session_.state() == DebugSession::State::Stopped) {
+        session_.resume();
+        return;
+    }
+    if (session_.state() != DebugSession::State::Idle) return;
+    EditorWidget *ed = currentEditor();
+    if (!ed) {
+        statusBar()->showMessage(tr("Open a Python file to debug"), 5000);
+        return;
+    }
+    // Run what is on screen. debugpy reads the file from disk, and a
+    // breakpoint on a line that only exists in the buffer would never bind.
+    for (EditorWidget *e : std::as_const(editors_))
+        if (e->isModified() && !saveEditor(e)) return;
+
+    for (auto it = editors_.cbegin(); it != editors_.cend(); ++it) {
+        QVector<int> lines;
+        for (int r : breakpointLines(it.value())) lines << r + 1;
+        session_.setBreakpoints(it.key(), lines);
+    }
+    bpDirty_.clear();
+    session_.setPython(pythonEdit_->text().isEmpty() ? pythonEdit_->placeholderText()
+                                                     : pythonEdit_->text());
+    const QString script = pathOf(ed);
+    appendConsole(tr("\n--- %1 %2\n").arg(QFileInfo(script).fileName(), argsEdit_->text()),
+                  false);
+    session_.start(script, QProcess::splitCommand(argsEdit_->text()));
+}
+
+void MainWindow::stopDebugging() { session_.stop(); }
+
+void MainWindow::onStateChanged(DebugSession::State s) {
+    static const char *names[] = {"Idle", "Starting", "Running", "Paused"};
+    stateLabel_->setText(tr(names[static_cast<int>(s)]));
+    updateActions();
+    updateTitle();
+}
+
+void MainWindow::updateActions() {
+    const auto s = session_.state();
+    const bool idle = s == DebugSession::State::Idle;
+    const bool paused = s == DebugSession::State::Stopped;
+    startAct_->setEnabled((idle && currentEditor()) || paused);
+    startAct_->setText(paused ? tr("&Continue") : tr("&Start"));
+    stopAct_->setEnabled(!idle);
+    pauseAct_->setEnabled(s == DebugSession::State::Running);
+    for (QAction *a : {overAct_, intoAct_, outAct_}) a->setEnabled(paused);
+    bpAct_->setEnabled(currentEditor() != nullptr);
+    pythonEdit_->setEnabled(idle);
+    argsEdit_->setEnabled(idle);
+}
+
+void MainWindow::updateTitle() {
+    QString t = QStringLiteral("anydebugqt");
+    if (EditorWidget *ed = currentEditor())
+        t = QFileInfo(pathOf(ed)).fileName() + (ed->isModified() ? " *" : "") + " - " + t;
+    if (session_.state() == DebugSession::State::Stopped) t += tr(" [paused]");
+    else if (session_.state() != DebugSession::State::Idle) t += tr(" [running]");
+    setWindowTitle(t);
+}
+
+void MainWindow::onStopped(const QString &reason, const QString &description,
+                           const QVector<DebugSession::StackFrame> &frames) {
+    frames_ = frames;
+    QString msg = tr("Paused: %1").arg(reason);
+    if (!description.isEmpty() && description != reason) msg += " - " + description;
+    statusBar()->showMessage(msg);
+    if (reason == "exception") appendConsole(msg + "\n", true);
+
+    {
+        const QSignalBlocker block(stack_);
+        stack_->clear();
+        for (int i = 0; i < frames.size(); ++i) {
+            const auto &f = frames[i];
+            const QString where = f.path.isEmpty()
+                                      ? tr("(no source)")
+                                      : QStringLiteral("%1:%2").arg(QFileInfo(f.path).fileName())
+                                            .arg(f.line);
+            auto *item = new QListWidgetItem(QStringLiteral("%1    %2").arg(f.name, where), stack_);
+            item->setData(kFrameRole, f.id);
+            item->setToolTip(f.path);
+        }
+        if (!frames.isEmpty()) stack_->setCurrentRow(0);  // blocked: no selectFrame
+    }
+    if (!frames.isEmpty()) selectFrame(0);
+    raise();
+    activateWindow();
+}
+
+void MainWindow::onResumed() {
+    clearExecution();
+    clearPausedViews();
+    statusBar()->clearMessage();
+}
+
+void MainWindow::onTerminated(int exitCode) {
+    clearExecution();
+    clearPausedViews();
+    resetBreakpointKinds();
+    appendConsole(tr("--- exited with code %1\n").arg(exitCode), exitCode != 0);
+    statusBar()->showMessage(tr("Exited with code %1").arg(exitCode), 8000);
+}
+
+void MainWindow::clearExecution() {
+    syncingMarkers_ = true;
+    for (const Decoration &d : decorations_) {
+        if (!d.editor) continue;
+        if (d.markerId) d.editor->removeLineMarker(d.markerId);
+        if (d.highlightId) d.editor->removeRowHighlight(d.highlightId);
+    }
+    syncingMarkers_ = false;
+    decorations_.clear();
+}
+
+void MainWindow::clearPausedViews() {
+    ++varsGen_;
+    ++watchGen_;
+    frames_.clear();
+    currentFrameId_ = 0;
+    {
+        const QSignalBlocker block(stack_);
+        stack_->clear();
+    }
+    vars_->clear();
+    const QSignalBlocker block(watch_);
+    for (int i = 0; i < watch_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *it = watch_->topLevelItem(i);
+        qDeleteAll(it->takeChildren());
+        it->setText(1, QString());
+        it->setText(2, QString());
+    }
+}
+
+void MainWindow::selectFrame(int index) {
+    if (index < 0 || index >= frames_.size()) return;
+    ++varsGen_;
+    ++watchGen_;
+    const auto &frame = frames_[index];
+    currentFrameId_ = frame.id;
+
+    clearExecution();
+    syncingMarkers_ = true;
+    // The arrow marks where execution is: the top frame, whichever frame is
+    // selected. The band marks the frame being looked at.
+    const auto &top = frames_.first();
+    if (!top.path.isEmpty() && QFileInfo(top.path).isFile()) {
+        if (EditorWidget *ed = (index == 0) ? openPath(top.path) : editorForPath(top.path)) {
+            Decoration d;
+            d.editor = ed;
+            d.markerId = ed->addLineMarker(top.line - 1, LM::ExecutionPoint);
+            decorations_ << d;
+        }
+    }
+    if (!frame.path.isEmpty() && QFileInfo(frame.path).isFile()) {
+        if (EditorWidget *ed = openPath(frame.path)) {
+            Decoration d;
+            d.editor = ed;
+            d.highlightId = ed->addRowHighlight(frame.line - 1, palette_.executionLineColor());
+            decorations_ << d;
+            const int row = frame.line - 1;
+            ed->revealRow(row);
+            ed->setCursor({row, 0});
+            const int first = ed->firstVisibleRow();
+            const int visible = ed->visibleRowCount();
+            if (row < first || row >= first + visible - 1)
+                ed->scrollToRow(std::max(0, row - visible / 3));
+        }
+    }
+    syncingMarkers_ = false;
+
+    // Variables: one top-level item per scope, Locals opened.
+    vars_->clear();
+    const int gen = varsGen_;
+    session_.scopes(frame.id, [this, gen](QVector<DebugSession::Variable> scopes) {
+        if (gen != varsGen_) return;
+        for (int i = 0; i < scopes.size(); ++i) {
+            auto *item = new QTreeWidgetItem(vars_, QStringList{scopes[i].name});
+            QFont f = item->font(0);
+            f.setBold(true);
+            item->setFont(0, f);
+            setLazyChildren(item, scopes[i].ref);
+            if (i == 0) item->setExpanded(true);  // fillChildren via itemExpanded
+        }
+    });
+    refreshWatches();
+}
+
+// --- variables and watches -------------------------------------------------
+
+void MainWindow::setLazyChildren(QTreeWidgetItem *item, int ref) {
+    item->setData(0, kRefRole, ref);
+    item->setData(0, kLoadedRole, false);
+    qDeleteAll(item->takeChildren());
+    if (ref > 0) new QTreeWidgetItem(item, QStringList{QString::fromUtf8(kPlaceholder)});
+}
+
+void MainWindow::fillChildren(QTreeWidgetItem *item) {
+    const int ref = item->data(0, kRefRole).toInt();
+    if (ref <= 0 || item->data(0, kLoadedRole).toBool()) return;
+    item->setData(0, kLoadedRole, true);
+    QTreeWidget *tree = item->treeWidget();
+    int *counter = (tree == watch_) ? &watchGen_ : &varsGen_;
+    const int gen = *counter;
+    session_.variables(ref, [this, gen, counter, item, tree](QVector<DebugSession::Variable> vars) {
+        // The generation check is what makes `item` safe to touch: every path
+        // that deletes items of this tree bumps its counter first.
+        if (gen != *counter) return;
+        const QSignalBlocker block(tree);
+        qDeleteAll(item->takeChildren());
+        addVariableItems(item, vars);
+    });
+}
+
+void MainWindow::addVariableItems(QTreeWidgetItem *parent,
+                                  const QVector<DebugSession::Variable> &vars) {
+    for (const auto &v : vars) {
+        auto *child = new QTreeWidgetItem(parent, QStringList{v.name, v.value, v.type});
+        child->setToolTip(1, v.value);
+        setLazyChildren(child, v.ref);
+    }
+}
+
+void MainWindow::addWatch(const QString &expression) {
+    const QString e = expression.trimmed();
+    if (e.isEmpty()) return;
+    QTreeWidgetItem *item;
+    {
+        const QSignalBlocker block(watch_);
+        item = new QTreeWidgetItem(watch_, QStringList{e});
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+    }
+    evaluateWatch(item);
+    saveSettings();
+}
+
+void MainWindow::evaluateWatch(QTreeWidgetItem *item) {
+    const QSignalBlocker block(watch_);
+    qDeleteAll(item->takeChildren());
+    if (session_.state() != DebugSession::State::Stopped) {
+        item->setText(1, QString());
+        item->setText(2, QString());
+        return;
+    }
+    // Re-evaluating rebuilds this item's children; anything still loading
+    // under it must not land.
+    ++watchGen_;
+    const int gen = watchGen_;
+    session_.evaluate(item->text(0), currentFrameId_, "watch",
+                      [this, gen, item](DebugSession::EvalResult r) {
+                          if (gen != watchGen_) return;
+                          const QSignalBlocker b(watch_);
+                          item->setText(1, r.result);
+                          item->setText(2, r.ok ? r.type : QString());
+                          item->setForeground(1, r.ok ? QBrush() : QBrush(Qt::darkRed));
+                          item->setToolTip(1, r.result);
+                          setLazyChildren(item, r.ok ? r.ref : 0);
+                      });
+}
+
+void MainWindow::refreshWatches() {
+    // One generation for the whole refresh, taken after any bump, so that the
+    // watches do not invalidate each other's answers -- or the variables'.
+    const QSignalBlocker block(watch_);
+    const int gen = watchGen_;
+    for (int i = 0; i < watch_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = watch_->topLevelItem(i);
+        qDeleteAll(item->takeChildren());
+        if (session_.state() != DebugSession::State::Stopped) continue;
+        session_.evaluate(item->text(0), currentFrameId_, "watch",
+                          [this, gen, item](DebugSession::EvalResult r) {
+                              if (gen != watchGen_) return;
+                              const QSignalBlocker b(watch_);
+                              item->setText(1, r.result);
+                              item->setText(2, r.ok ? r.type : QString());
+                              item->setForeground(1, r.ok ? QBrush() : QBrush(Qt::darkRed));
+                              item->setToolTip(1, r.result);
+                              setLazyChildren(item, r.ok ? r.ref : 0);
+                          });
+    }
+}
+
+// --- console ---------------------------------------------------------------
+
+void MainWindow::appendConsole(const QString &text, bool isError) {
+    QTextCursor c(console_->document());
+    c.movePosition(QTextCursor::End);
+    QTextCharFormat fmt;
+    if (isError) fmt.setForeground(QColor(0xc6, 0x28, 0x28));
+    c.insertText(text, fmt);
+    console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
+}
+
+void MainWindow::runRepl() {
+    const QString expr = replInput_->text().trimmed();
+    if (expr.isEmpty()) return;
+    replInput_->clear();
+    appendConsole(QStringLiteral(">>> %1\n").arg(expr), false);
+    if (session_.state() != DebugSession::State::Stopped) {
+        appendConsole(tr("not paused\n"), true);
+        return;
+    }
+    session_.evaluate(expr, currentFrameId_, "repl", [this](DebugSession::EvalResult r) {
+        if (!r.result.isEmpty()) appendConsole(r.result + "\n", !r.ok);
+    });
+}

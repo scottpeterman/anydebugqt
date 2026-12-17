@@ -1,0 +1,139 @@
+# CMakeLists.txt
+#
+# anydebugqt -- a Qt front end for debugging Python, on the anyeditqt editor
+# widget and the Debug Adapter Protocol. debugpy does the debugging; this is
+# the client side of DAP plus the UI.
+#
+#   src/     the app: DAP client, debug session, main window
+#   tests/   framing tests, plus session and UI tests against a real debugpy
+#
+# The editor comes from anyeditqt (aced::core + acedqt::core), pulled with
+# FetchContent at a pinned commit. To build against a local checkout instead:
+#
+#   cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
+
+cmake_minimum_required(VERSION 3.21)
+project(anydebugqt VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
+endif()
+
+option(ANYDEBUG_BUILD_TESTS "Build the test suites" ON)
+
+# At the top level, or ctest against the build directory finds nothing.
+enable_testing()
+
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Network)
+message(STATUS "anydebugqt: Qt ${Qt6_VERSION} at ${Qt6_DIR}")
+
+# NOT qt_standard_project_setup(): 6.3+, and Ubuntu 24.04 ships 6.4 but older
+# distributions satisfy find_package(Qt6 6.2) and then fail on it.
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
+# --- anyeditqt --------------------------------------------------------------
+#
+# Only core/ and widget/ are wanted: not anyedit, not its tests, not its
+# probes. So the source is fetched and those two directories are added by
+# hand, rather than FetchContent_MakeAvailable() running anyeditqt's top-level
+# CMakeLists, which would build the editor app as well.
+#
+# PINNED TO A COMMIT, not a branch: the line-marker API this app needs is
+# anyeditqt PR #3. Move the pin to the merge commit on main once it lands.
+include(FetchContent)
+FetchContent_Declare(anyeditqt
+    GIT_REPOSITORY https://github.com/scottpeterman/anyeditqt.git
+    GIT_TAG b5b5f94fb00389a4c8201e82dc855b9ff45bd57c
+)
+FetchContent_GetProperties(anyeditqt)
+if(NOT anyeditqt_POPULATED)
+    if(POLICY CMP0169)
+        cmake_policy(SET CMP0169 OLD)  # FetchContent_Populate(), deliberately
+    endif()
+    FetchContent_Populate(anyeditqt)
+endif()
+set(ACED_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(${anyeditqt_SOURCE_DIR}/core   ${anyeditqt_BINARY_DIR}/core)
+add_subdirectory(${anyeditqt_SOURCE_DIR}/widget ${anyeditqt_BINARY_DIR}/widget)
+set(ANYDEBUG_GRAMMARS "${anyeditqt_SOURCE_DIR}/grammars/grammars.json")
+
+# --- the app ----------------------------------------------------------------
+
+add_library(anydebug_lib STATIC
+    src/dapclient.cpp
+    src/dapclient.h
+    src/debugsession.cpp
+    src/debugsession.h
+    src/mainwindow.cpp
+    src/mainwindow.h
+    src/grammarpath.cpp
+    src/grammarpath.h
+)
+target_include_directories(anydebug_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(anydebug_lib PUBLIC acedqt::core Qt6::Widgets Qt6::Network)
+target_compile_definitions(anydebug_lib PRIVATE
+    ANYDEBUG_VERSION="${PROJECT_VERSION}"
+    ANYDEBUG_SOURCE_GRAMMARS="${ANYDEBUG_GRAMMARS}")
+if(MSVC)
+    target_compile_options(anydebug_lib PRIVATE /W4)
+else()
+    target_compile_options(anydebug_lib PRIVATE -Wall -Wextra)
+endif()
+
+add_executable(anydebugqt src/main.cpp)
+target_link_libraries(anydebugqt PRIVATE anydebug_lib)
+target_compile_definitions(anydebugqt PRIVATE ANYDEBUG_VERSION="${PROJECT_VERSION}")
+set_target_properties(anydebugqt PROPERTIES
+    WIN32_EXECUTABLE TRUE
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_BUNDLE_NAME "AnyDebug"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.anyeditqt.anydebug"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+)
+
+# Static PCRE2 must not leak into the dynamic symbol table, or Qt's own
+# libpcre2 (via glib) resolves against our copy. Same rule as anyedit.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(anydebugqt PRIVATE "LINKER:--exclude-libs,ALL")
+endif()
+
+# The grammar corpus beside the binary, where grammarpath.cpp looks first.
+if(APPLE)
+    set(_res_dir "$<TARGET_BUNDLE_CONTENT_DIR:anydebugqt>/Resources")
+else()
+    set(_res_dir "$<TARGET_FILE_DIR:anydebugqt>/Resources")
+endif()
+add_custom_command(TARGET anydebugqt POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${_res_dir}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ANYDEBUG_GRAMMARS}" "${_res_dir}/grammars.json"
+    VERBATIM)
+
+# --- tests ------------------------------------------------------------------
+
+if(ANYDEBUG_BUILD_TESTS)
+    add_executable(anydebug_tests
+        tests/main.cpp
+        tests/harness.h
+        tests/testutil.h
+        tests/test_dapclient.cpp
+        tests/test_session.cpp
+        tests/test_mainwindow.cpp
+    )
+    target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
+    target_compile_definitions(anydebug_tests PRIVATE
+        ANYDEBUG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        ANYDEBUG_SOURCE_GRAMMARS="${ANYDEBUG_GRAMMARS}")
+    add_test(NAME anydebug COMMAND anydebug_tests)
+    # Offscreen, and a real python with debugpy on PATH. ANYDEBUG_PYTHON
+    # overrides which interpreter the session tests use.
+    set_tests_properties(anydebug PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 300)
+endif()

@@ -1,2 +1,83 @@
 # anydebugqt
-a POC producing a custom Qt UI Python dubugger
+
+A Qt front end for debugging Python: breakpoints, stepping, variables, watches and a REPL, in a native C++/Qt window.
+
+It is the client half of the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [debugpy](https://github.com/microsoft/debugpy), the same debugger VS Code uses, does the actual debugging. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), so you get its 198-language highlighting, folding and large-file handling.
+
+![anydebugqt paused inside add(), called from main()](screenshots/anydebugqt.png)
+
+Status: proof of concept. It is usable for debugging single scripts.
+
+## What it does
+
+- **Breakpoints:** click the lane left of the line numbers, or press F9. They stay on their code while you edit. A breakpoint debugpy could not bind shows as a hollow ring. If debugpy moves a breakpoint (one on a blank line goes to the nearest statement), the dot moves with it.
+- **Stepping:** Start/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). The arrow marks where execution is, and a band marks the frame you are looking at.
+- **Call Stack:** click a frame to see its source line, variables and watches. The arrow stays on the line that is actually executing.
+- **Variables:** Locals and Globals, expanded lazily, so a large dict costs nothing until you open it.
+- **Watch:** type an expression and press Enter. Watches are evaluated in the selected frame each time execution pauses, and saved between runs. Double-click one to edit it; press Delete to remove it.
+- **Console:** the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused.
+- **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
+
+## Requirements
+
+- Qt 6.2 or later (Core, Gui, Widgets, Network) and CMake 3.21 or later
+- A Python interpreter with debugpy installed: `python3 -m pip install debugpy`
+
+Set the interpreter in the **Python** box on the toolbar. It defaults to `python3` (`python` on Windows). A virtualenv's interpreter works, and debugpy has to be installed in that venv.
+
+## Build
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/anydebugqt path/to/script.py
+```
+
+The configure step fetches anyeditqt at a pinned commit (plus PCRE2 and nlohmann/json, which anyeditqt's core uses). To build against a local anyeditqt checkout instead:
+
+```bash
+cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
+```
+
+`./build/anydebugqt --check` prints which grammar corpus it found and the Qt version, then exits.
+
+## Tests
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+There are 22 cases in one binary:
+
+- DAP framing tests.
+- Client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
+- Session tests and window tests against a real debugpy.
+
+The tests run offscreen. They need `python3` with debugpy on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has it. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
+
+## How it is put together
+
+```
+src/dapclient.*      DAP wire: Content-Length framing, seq -> callback map
+src/debugsession.*   one run: the debugpy process, the handshake, stops, stepping
+src/mainwindow.*     editor tabs and the docks; turns session signals into UI
+```
+
+The session starts the script as `python -m debugpy --listen 127.0.0.1:PORT --wait-for-client script.py` and connects to it. That means the script's stdout and stderr come straight off the process's pipes. debugpy's own handshake differs from what a reading of the DAP spec suggests in two ways, and both are written up in `src/debugsession.h`:
+
+- The `attach` request must have non-empty arguments, or debugpy rejects it.
+- debugpy does not answer `attach` until after `configurationDone`.
+
+The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's `EditorWidget`: `addLineMarker`, `markerLaneClicked`, `lineMarkersChanged` and `addRowHighlight`.
+
+## Not yet
+
+- **Interactive input:** the script's stdin is closed, so `input()` gets EOF.
+- **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
+- **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. This is a small step from here.
+- **Multiple processes:** subprocesses are not debugged, and there is one session at a time.
+- **Platforms:** built and tested on Linux. macOS and Windows have not been run yet. Path comparison between the editor and debugpy's frames is the likeliest thing to need work on Windows, because of drive-letter case.
+
+## License
+
+GPLv3. See `LICENSE`.

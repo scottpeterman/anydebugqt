@@ -27,6 +27,7 @@
 #include <QTabWidget>
 #include <QTextCursor>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -34,6 +35,7 @@
 #include "grammarpath.h"
 #include "projecttree.h"
 #include "recents.h"
+#include "terminaltab.h"
 
 #ifndef ANYDEBUG_VERSION
 #define ANYDEBUG_VERSION "dev"
@@ -100,7 +102,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(&session_, &DebugSession::stopped, this, &MainWindow::onStopped);
     connect(&session_, &DebugSession::resumed, this, &MainWindow::onResumed);
     connect(&session_, &DebugSession::terminated, this, &MainWindow::onTerminated);
-    connect(&session_, &DebugSession::output, this, &MainWindow::appendConsole);
+    connect(&session_, &DebugSession::output, this, [this](const QString &text, bool isError) {
+        appendConsole(text, isError);
+        // The program's stderr is worth seeing even with a terminal in front.
+        if (isError && panel_->currentWidget() != consoleBox_)
+            panel_->setCurrentWidget(consoleBox_);
+    });
+    session_.setTerminalLauncher([this](const QStringList &args, const QString &cwd,
+                                        const QStringList &env, const QString &,
+                                        QString *error) {
+        return launchInTerminal(args, cwd, env, error);
+    });
     connect(&session_, &DebugSession::errorOccurred, this, [this](const QString &m) {
         appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
         statusBar()->showMessage(m, 8000);
@@ -123,7 +135,8 @@ MainWindow::~MainWindow() {
     // emits editingFinished, and saveSettings() would read the destroyed
     // editor map. The same for the project tree's signals.
     for (QObject *o : {static_cast<QObject *>(pythonEdit_), static_cast<QObject *>(argsEdit_),
-                       static_cast<QObject *>(tree_), static_cast<QObject *>(tabs_)})
+                       static_cast<QObject *>(tree_), static_cast<QObject *>(tabs_),
+                       static_cast<QObject *>(panel_)})
         if (o) o->disconnect(this);
 }
 
@@ -191,12 +204,19 @@ void MainWindow::buildActions() {
                                         : QStringList{"uncaught"});
     });
 
+    runInTermAct_ = debug->addAction(tr("Run in &Terminal"));
+    runInTermAct_->setObjectName("runInTerminal");
+    runInTermAct_->setCheckable(true);
+    runInTermAct_->setToolTip(tr("Run the script in a terminal tab, so input(), getpass and "
+                                 "curses work. Takes effect on the next run."));
+    connect(runInTermAct_, &QAction::toggled, this, [this] { saveSettings(); });
+
     debug->addSeparator();
     trafficAct_ = debug->addAction(tr("&Log Debugger Traffic"));
     trafficAct_->setCheckable(true);
     trafficAct_->setObjectName("logTraffic");
-    trafficAct_->setToolTip(tr("Show every DAP message in the console, and have debugpy "
-                               "write its own logs"));
+    trafficAct_->setToolTip(tr("Show every DAP message in the Debugger log tab, and have "
+                               "debugpy write its own logs"));
     connect(trafficAct_, &QAction::toggled, this, &MainWindow::setTrafficLogging);
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
@@ -221,6 +241,18 @@ void MainWindow::buildActions() {
         const appearance::Mode mode = m.mode;
         connect(a, &QAction::triggered, this, [this, mode] { setAppearance(mode); });
     }
+    newTermAct_ = view->addAction(tr("New &Terminal"), this, [this] { newTerminal(); });
+    newTermAct_->setObjectName("newTerminal");
+    // Control on every platform, as VS Code's: on a Mac Qt::CTRL would be
+    // Command. Shift+` is ~ on a US keyboard, so both spellings are bound.
+#ifdef Q_OS_MACOS
+    const auto ctl = Qt::META;
+#else
+    const auto ctl = Qt::CTRL;
+#endif
+    newTermAct_->setShortcuts({QKeySequence(ctl | Qt::SHIFT | Qt::Key_QuoteLeft),
+                               QKeySequence(ctl | Qt::SHIFT | Qt::Key_AsciiTilde)});
+    newTermAct_->setShortcutContext(Qt::ApplicationShortcut);
     view->addSeparator();
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
@@ -263,6 +295,8 @@ void MainWindow::buildActions() {
     for (QAction *a : {overAct_, intoAct_, outAct_}) tb->addAction(a);
     tb->addSeparator();
     tb->addAction(bpAct_);
+    tb->addSeparator();
+    tb->addAction(runInTermAct_);
 }
 
 void MainWindow::buildDocks() {
@@ -334,23 +368,52 @@ void MainWindow::buildDocks() {
     QDockWidget *watchDock = dock(tr("Watch"), "watchDock", watchBox, Qt::RightDockWidgetArea);
     QDockWidget *stackDock = dock(tr("Call Stack"), "callStackDock", stack_, Qt::RightDockWidgetArea);
 
-    auto *consoleBox = new QWidget(this);
-    auto *cl = new QVBoxLayout(consoleBox);
+    consoleBox_ = new QWidget(this);
+    consoleBox_->setObjectName("consoleTab");
+    auto *cl = new QVBoxLayout(consoleBox_);
     cl->setContentsMargins(0, 0, 0, 0);
     cl->setSpacing(2);
-    console_ = new QPlainTextEdit(consoleBox);
+    console_ = new QPlainTextEdit(consoleBox_);
     console_->setObjectName("console");
     console_->setReadOnly(true);
     console_->setFont(mono);
     console_->setMaximumBlockCount(20000);
-    replInput_ = new QLineEdit(consoleBox);
+    replInput_ = new QLineEdit(consoleBox_);
     replInput_->setObjectName("repl");
     replInput_->setFont(mono);
     replInput_->setPlaceholderText(tr("Evaluate in the selected frame (while paused)"));
     connect(replInput_, &QLineEdit::returnPressed, this, &MainWindow::runRepl);
     cl->addWidget(console_);
     cl->addWidget(replInput_);
-    dock(tr("Console"), "consoleDock", consoleBox, Qt::BottomDockWidgetArea);
+
+    debugLog_ = new QPlainTextEdit(this);
+    debugLog_->setObjectName("debugLog");
+    debugLog_->setReadOnly(true);
+    debugLog_->setFont(mono);
+    debugLog_->setMaximumBlockCount(20000);
+    debugLog_->hide();  // a tab only while traffic logging is on
+
+    // One dock with a tab widget, not tabified docks: those can be dragged
+    // apart, and a tab widget has close buttons and a corner + button. The
+    // dock keeps the console's object name, so a saved layout still applies.
+    panel_ = new QTabWidget(this);
+    panel_->setObjectName("bottomPanel");
+    panel_->setDocumentMode(true);
+    panel_->setTabsClosable(true);
+    panel_->setMovable(false);
+    panel_->addTab(consoleBox_, tr("Console"));
+    if (QWidget *b = panel_->tabBar()->tabButton(0, QTabBar::RightSide)) b->hide();
+    panel_->tabBar()->setTabButton(0, QTabBar::RightSide, nullptr);
+    auto *plus = new QToolButton(panel_);
+    plus->setObjectName("newTerminalButton");
+    plus->setText(QStringLiteral("+"));
+    plus->setAutoRaise(true);
+    plus->setToolTip(tr("New terminal"));
+    connect(plus, &QToolButton::clicked, this, [this] { newTerminal(); });
+    panel_->setCornerWidget(plus, Qt::TopRightCorner);
+    connect(panel_, &QTabWidget::tabCloseRequested, this, &MainWindow::closePanelTab);
+    QDockWidget *panelDock = dock(tr("Console"), "consoleDock", panel_, Qt::BottomDockWidgetArea);
+    panelDock->toggleViewAction()->setText(tr("Bottom Panel"));
 
     tree_ = new ProjectTree(this);
     treeDock_ = dock(tr("Project"), "projectDock", tree_, Qt::LeftDockWidgetArea);
@@ -376,6 +439,10 @@ void MainWindow::loadSettings() {
     QSettings s("anydebugqt", "anydebugqt");
     loadAppRunSettings();
     trafficAct_->setChecked(s.value("logTraffic", false).toBool());
+    {
+        const QSignalBlocker block(runInTermAct_);  // not a save mid-load
+        runInTermAct_->setChecked(s.value("runInTerminal", false).toBool());
+    }
     if (s.contains("geometry")) restoreGeometry(s.value("geometry").toByteArray());
     if (s.contains("state")) restoreState(s.value("state").toByteArray());
     // The saved dock layout may show the Project dock; with no project yet,
@@ -397,6 +464,7 @@ void MainWindow::saveSettings() {
     if (restoring_) return;  // half-restored state is not worth keeping
     QSettings s("anydebugqt", "anydebugqt");
     s.setValue("logTraffic", trafficAct_->isChecked());
+    s.setValue("runInTerminal", runInTermAct_->isChecked());
     if (project_) {
         captureWorkspace();
         QString err;
@@ -433,20 +501,21 @@ void MainWindow::updatePythonPlaceholder() {
 
 void MainWindow::setTrafficLogging(bool on) {
     disconnect(trafficConn_);
+    const int logIndex = panel_->indexOf(debugLog_);
     if (on) {
         trafficConn_ = connect(session_.client(), &DapClient::traffic, this,
                                [this](bool out, const QByteArray &json) {
-                                   appendConsoleColored(
-                                       QString::fromUtf8(out ? ">>> " : "<<< ") +
-                                           QString::fromUtf8(json) + "\n",
-                                       QColor(0x80, 0x80, 0x80));
+                                   appendLog(QString::fromUtf8(out ? ">>> " : "<<< ") +
+                                             QString::fromUtf8(json) + "\n");
                                });
+        if (logIndex < 0) panel_->insertTab(1, debugLog_, tr("Debugger Log"));
         // AppLocalDataLocation: ~/Library/Application Support/anydebugqt on a
         // Mac, ~/.local/share/anydebugqt on Linux. Read on the next Start.
         session_.setDebugpyLogDir(
             QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
             "/debugpy-logs");
     } else {
+        if (logIndex >= 0) panel_->removeTab(logIndex);  // kept, with its text
         session_.setDebugpyLogDir(QString());
     }
     saveSettings();
@@ -469,6 +538,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
         }
     }
     session_.stop();
+    for (TerminalTab *t : terminals()) t->terminate();
     QSettings s("anydebugqt", "anydebugqt");
     s.setValue("geometry", saveGeometry());
     s.setValue("state", saveState());
@@ -901,7 +971,10 @@ void MainWindow::startOrContinue() {
         cwd = project_->root();
     }
     session_.setPython(python.isEmpty() ? defaultPython_ : python);
+    session_.setRunInTerminal(runInTermAct_->isChecked());
     const QString script = pathOf(ed);
+    runScript_ = script;
+    panel_->setCurrentWidget(consoleBox_);
     appendConsole(tr("\n--- %1 %2\n").arg(QFileInfo(script).fileName(), argsEdit_->text()),
                   false);
     session_.start(script, QProcess::splitCommand(argsEdit_->text()), cwd);
@@ -952,6 +1025,7 @@ void MainWindow::updateActions() {
     // Read-only rather than disabled during a run. Disabling a field that has
     // the cursor makes Qt move focus and, on macOS, reset the input method,
     // and a field that is merely read-only keeps its text out of all that.
+    runInTermAct_->setEnabled(idle);  // read at start; a mid-run change would mislead
     pythonEdit_->setReadOnly(!idle);
     argsEdit_->setReadOnly(!idle);
     // Switching projects mid-run would take the run's files away from it.
@@ -1215,6 +1289,118 @@ void MainWindow::appendConsoleColored(const QString &text, const QColor &color) 
     console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
 }
 
+void MainWindow::appendLog(const QString &text) {
+    QTextCursor c(debugLog_->document());
+    c.movePosition(QTextCursor::End);
+    c.insertText(text);
+    debugLog_->verticalScrollBar()->setValue(debugLog_->verticalScrollBar()->maximum());
+}
+
+// --- terminals ---------------------------------------------------------------
+
+QList<TerminalTab *> MainWindow::terminals() const {
+    QList<TerminalTab *> out;
+    for (int i = 0; i < panel_->count(); ++i)
+        if (auto *t = qobject_cast<TerminalTab *>(panel_->widget(i))) out << t;
+    return out;
+}
+
+void MainWindow::applyTerminalColors(TerminalTab *t) {
+    t->setColors(palette_, dark_);
+    t->setTerminalFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+}
+
+TerminalTab *MainWindow::newTerminal() {
+    QString shell;
+    QStringList args;
+    TerminalTab::defaultShell(&shell, &args);
+    const QString dir = project_ ? project_->root() : QDir::homePath();
+
+    // "Terminal N": one more than the highest open, so closing the last one
+    // starts the count again.
+    int n = 0;
+    for (int i = 0; i < panel_->count(); ++i) {
+        if (!qobject_cast<TerminalTab *>(panel_->widget(i)) || panel_->widget(i) == runTab_)
+            continue;
+        n = std::max(n, panel_->widget(i)->property("terminalNumber").toInt());
+    }
+    auto *t = new TerminalTab(panel_);
+    t->setProperty("terminalNumber", n + 1);
+    applyTerminalColors(t);
+    const QString name = tr("Terminal %1").arg(n + 1);
+    const int idx = panel_->addTab(t, name);
+    panel_->setTabToolTip(idx, QDir::toNativeSeparators(dir));
+    panel_->setCurrentIndex(idx);
+    QString err;
+    if (!t->start(shell, args, {}, dir, &err)) {
+        appendConsole(tr("[anydebugqt] cannot start %1: %2\n").arg(shell, err), true);
+        panel_->removeTab(panel_->indexOf(t));
+        delete t;
+        panel_->setCurrentWidget(consoleBox_);
+        return nullptr;
+    }
+    connect(t, &TerminalTab::finished, this, [this, t, name](int code) {
+        const int i = panel_->indexOf(t);
+        if (i >= 0) panel_->setTabText(i, tr("%1 (exited %2)").arg(name).arg(code));
+    });
+    // The project's venv, activated the way its own activate script does it,
+    // as VS Code does. PATH set in the environment alone does not last on a
+    // Mac: the login shell's /etc/zprofile runs path_helper, which puts
+    // /usr/bin back in front of the venv.
+    if (project_) {
+        const QString cmd = TerminalTab::activationCommand(
+            shell, TerminalTab::venvForPython(project_->effectivePython()));
+        if (!cmd.isEmpty()) t->send(cmd.toUtf8() + "\r");
+    }
+    t->setFocus(Qt::OtherFocusReason);
+    return t;
+}
+
+bool MainWindow::launchInTerminal(const QStringList &args, const QString &cwd,
+                                  const QStringList &env, QString *error) {
+    if (args.isEmpty()) {
+        *error = tr("no command");
+        return false;
+    }
+    auto *t = new TerminalTab(panel_);
+    applyTerminalColors(t);
+    const QString name = runScript_.isEmpty() ? tr("Run") : QFileInfo(runScript_).fileName();
+    int idx;
+    // The last run's tab is reused: its place in the panel, not its process.
+    if (TerminalTab *old = runTab_) {
+        idx = panel_->indexOf(old);
+        panel_->insertTab(idx, t, name);
+        panel_->removeTab(idx + 1);
+        old->deleteLater();  // ends its process, if it somehow outlived its run
+    } else {
+        idx = panel_->addTab(t, name);
+    }
+    runTab_ = t;
+    panel_->setTabToolTip(idx, QDir::toNativeSeparators(cwd));
+    panel_->setCurrentIndex(idx);
+    if (!t->start(args.first(), args.mid(1), env, cwd, error)) return false;
+    connect(t, &TerminalTab::finished, this, [this, t, name](int code) {
+        const int i = panel_->indexOf(t);
+        if (i >= 0) panel_->setTabText(i, tr("%1 (exited %2)").arg(name).arg(code));
+    });
+    t->setFocus(Qt::OtherFocusReason);  // so input() can be answered at once
+    return true;
+}
+
+void MainWindow::closePanelTab(int index) {
+    QWidget *w = panel_->widget(index);
+    if (w == consoleBox_) return;
+    if (w == debugLog_) {
+        trafficAct_->setChecked(false);  // removes the tab
+        return;
+    }
+    if (auto *t = qobject_cast<TerminalTab *>(w)) {
+        panel_->removeTab(index);
+        t->terminate();
+        t->deleteLater();
+    }
+}
+
 void MainWindow::runRepl() {
     const QString expr = replInput_->text().trimmed();
     if (expr.isEmpty()) return;
@@ -1243,6 +1429,7 @@ void MainWindow::applyEditorColors(bool dark) {
     dark_ = dark;
     palette_ = dark ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
     for (EditorWidget *ed : std::as_const(editors_)) ed->setEditorPalette(palette_);
+    for (TerminalTab *t : terminals()) applyTerminalColors(t);
     // The band behind the line the debugger stopped on is the palette's too.
     for (Decoration &d : decorations_) {
         if (!d.editor || !d.highlightId) continue;

@@ -240,22 +240,28 @@ TEST(window_screenshot_when_asked) {
     finish(w);
 }
 
-TEST(log_debugger_traffic_shows_the_dap_messages_in_the_console) {
+TEST(log_debugger_traffic_shows_the_dap_messages_in_their_own_tab) {
     Workspace ws;
     auto *w = makeWindow();
     EditorWidget *ed = w->openPath(ws.copy("sample.py"));
     if (!ed) { CHECK(false); delete w; return; }
     clickLane(ed, 10);
+    CHECK(w->bottomPanel()->indexOf(w->debugLogView()) < 0);
     action(w, "logTraffic")->setChecked(true);
+    CHECK_EQ(w->bottomPanel()->indexOf(w->debugLogView()), 1);
     action(w, "start")->trigger();
     CHECK(waitFor([&] { return paused(w); }, 30000));
-    const QString text = w->consoleView()->toPlainText();
-    CHECK(text.contains(">>> {"));
-    CHECK(text.contains("\"command\":\"initialize\""));
-    CHECK(text.contains("<<< {"));
+    const QString log = w->debugLogView()->toPlainText();
+    CHECK(log.contains(">>> {"));
+    CHECK(log.contains("\"command\":\"initialize\""));
+    CHECK(log.contains("<<< {"));
     // Incoming is shown as debugpy sent it, which puts a space after colons.
-    CHECK(text.contains("\"stopped\""));
-    CHECK(text.contains("debugpy logs: "));
+    CHECK(log.contains("\"stopped\""));
+    // The console keeps the program's output and the app's own notes only.
+    const QString console = w->consoleView()->toPlainText();
+    CHECK(!console.contains(">>> {"));
+    CHECK(console.contains("debugpy logs: "));
     action(w, "logTraffic")->setChecked(false);  // not left on for later cases
+    CHECK(w->bottomPanel()->indexOf(w->debugLogView()) < 0);
     finish(w);
 }

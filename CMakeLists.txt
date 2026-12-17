@@ -64,6 +64,30 @@ add_subdirectory(${anyeditqt_SOURCE_DIR}/core   ${anyeditqt_BINARY_DIR}/core)
 add_subdirectory(${anyeditqt_SOURCE_DIR}/widget ${anyeditqt_BINARY_DIR}/widget)
 set(ANYDEBUG_GRAMMARS "${anyeditqt_SOURCE_DIR}/grammars/grammars.json")
 
+# --- anytermqt --------------------------------------------------------------
+#
+# The terminal tabs in the bottom panel: qtpyte::TerminalWidget over a
+# qtpyte::PtySession. Only pyte/ (the emulator core) and qtpyte/ (the widget
+# and the pty sessions) are wanted, so as with anyeditqt the source is fetched
+# and qtpyte/ is added by hand; qtpyte/ adds pyte/ itself.
+#
+# PINNED, and used unmodified: other projects depend on anytermqt, so nothing
+# here asks it to change. bea4985 is v0.2.3. If a change ever becomes
+# unavoidable, vendor pyte/ and qtpyte/ into third_party/ instead.
+FetchContent_Declare(anytermqt
+    GIT_REPOSITORY https://github.com/scottpeterman/anytermqt.git
+    GIT_TAG bea498503a59c9ea2d1e2078936f8f48d4cd0c05
+)
+FetchContent_GetProperties(anytermqt)
+if(NOT anytermqt_POPULATED)
+    FetchContent_Populate(anytermqt)
+endif()
+set(QTPYTE_VT_BACKEND "pyte" CACHE STRING "" FORCE)
+set(QTPYTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(QTPYTE_BUILD_APP OFF CACHE BOOL "" FORCE)
+set(QTPYTE_PYTE_DIR "${anytermqt_SOURCE_DIR}/pyte" CACHE PATH "" FORCE)
+add_subdirectory(${anytermqt_SOURCE_DIR}/qtpyte ${anytermqt_BINARY_DIR}/qtpyte)
+
 # --- the app ----------------------------------------------------------------
 
 add_library(anydebug_lib STATIC
@@ -85,9 +109,11 @@ add_library(anydebug_lib STATIC
     src/fsutil.h
     src/appearance.cpp
     src/appearance.h
+    src/terminaltab.cpp
+    src/terminaltab.h
 )
 target_include_directories(anydebug_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(anydebug_lib PUBLIC acedqt::core Qt6::Widgets Qt6::Network)
+target_link_libraries(anydebug_lib PUBLIC acedqt::core qtpyte::core Qt6::Widgets Qt6::Network)
 target_compile_definitions(anydebug_lib PRIVATE
     ANYDEBUG_VERSION="${PROJECT_VERSION}"
     ANYDEBUG_SOURCE_GRAMMARS="${ANYDEBUG_GRAMMARS}")
@@ -150,6 +176,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_session.cpp
         tests/test_mainwindow.cpp
         tests/test_project.cpp
+        tests/test_panel.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

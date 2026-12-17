@@ -96,6 +96,19 @@ public:
     // connection at all.
     void setDebugpyLogDir(const QString &dir) { debugpyLogDir_ = dir; }
 
+    // Run the script in a terminal the app provides, rather than with its
+    // output coming back as output events. The launcher is called when debugpy
+    // sends runInTerminal: start `args` in `cwd` with `env` ("KEY=VALUE",
+    // applied on top of the app's environment) and return true, or false with
+    // *error set. Read at start(): changing it mid-run affects the next run.
+    // Without a launcher the setting is ignored.
+    using TerminalLauncher =
+        std::function<bool(const QStringList &args, const QString &cwd,
+                           const QStringList &env, const QString &title, QString *error)>;
+    void setTerminalLauncher(TerminalLauncher launcher) { launcher_ = std::move(launcher); }
+    void setRunInTerminal(bool on) { runInTerminal_ = on; }
+    bool runInTerminal() const { return runInTerminal_; }
+
     // Starts the run. Returns false (and emits errorOccurred) when it cannot
     // even launch; later failures arrive as errorOccurred + terminated.
     bool start(const QString &script, const QStringList &args = {},
@@ -174,6 +187,9 @@ private:
     int exitCode_ = 0;
     QString stderrTail_;       // last bit of stderr, for launch failures
     QString debugpyLogDir_;
+    TerminalLauncher launcher_;
+    bool runInTerminal_ = false;
+    bool runningInTerminal_ = false;  // this run's choice, fixed at start()
     bool killed_ = false;
 };
 

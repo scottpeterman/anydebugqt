@@ -176,18 +176,32 @@ void DapClient::handleMessage(const QJsonObject &msg) {
     } else if (type == "event") {
         Q_EMIT eventReceived(msg.value("event").toString(), msg.value("body").toObject());
     } else if (type == "request") {
-        // Reverse requests (runInTerminal, startDebugging). None are supported,
-        // and an adapter waiting on an answer must get one.
-        const QJsonObject reply{{"seq", nextSeq_++},
-                                {"type", "response"},
-                                {"request_seq", msg.value("seq").toInt()},
-                                {"command", msg.value("command").toString()},
-                                {"success", false},
-                                {"message", "not supported by anydebugqt"}};
+        // Reverse requests: runInTerminal, startDebugging. Answered by a
+        // registered handler, or refused.
+        const QString command = msg.value("command").toString();
+        QJsonObject body;
+        QString message = QStringLiteral("not supported by anydebugqt");
+        bool ok = false;
+        if (const ReverseHandler h = reverse_.value(command)) {
+            message.clear();
+            ok = h(msg.value("arguments").toObject(), &body, &message);
+        }
+        QJsonObject reply{{"seq", nextSeq_++},
+                          {"type", "response"},
+                          {"request_seq", msg.value("seq").toInt()},
+                          {"command", command},
+                          {"success", ok}};
+        if (ok) reply.insert("body", body);
+        else reply.insert("message", message);
         Q_EMIT traffic(true, QJsonDocument(reply).toJson(QJsonDocument::Compact));
         if (device_) device_->write(frame(reply));
         else socket_.write(frame(reply));
     }
+}
+
+void DapClient::setReverseHandler(const QString &command, ReverseHandler handler) {
+    if (handler) reverse_.insert(command, std::move(handler));
+    else reverse_.remove(command);
 }
 
 void DapClient::failAllPending(const QString &why) {

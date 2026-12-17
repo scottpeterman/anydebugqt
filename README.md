@@ -22,8 +22,9 @@ Status: proof of concept. It is usable for debugging single scripts and small pr
 - **Call Stack:** click a frame to see its source line, variables and watches. The arrow stays on the line that is actually executing.
 - **Variables:** Locals and Globals, expanded lazily, so a large dict costs nothing until you open it.
 - **Watch:** type an expression and press Enter. Watches are evaluated in the selected frame each time execution pauses, and saved between runs (per project when one is open). Double-click one to edit it; press Delete to remove it.
-- **Console:** the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused.
-- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP message in the console. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
+- **Bottom panel:** tabs along the bottom of the window. **Console** has the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
+- **Run in Terminal:** Debug → Run in Terminal (also on the toolbar) runs the script in its own terminal tab, so `input()`, `getpass` and curses work. The tab is named after the script and reused by the next run.
+- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP message in a Debugger Log tab. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
 - **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
 
 ## Requirements
@@ -102,9 +103,10 @@ src/projecttree.*    the Project tree, adapted from anyfileqt's navigation pane
 src/recents.*        File > Open Recent, in QSettings
 src/fsutil.*         natural sort and Reveal in Finder, taken from anyfileqt
 src/appearance.*     View > Appearance: System, Light, Dark, taken from anyeditqt
+src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodified
 ```
 
-The session runs `python -m debugpy.adapter` and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event.
+The session runs `python -m debugpy.adapter` and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event. With Run in Terminal, debugpy instead sends a `runInTerminal` reverse request and the app starts debugpy's launcher in a terminal tab.
 
 debugpy differs from a plain reading of the DAP spec in one way, written up in `src/debugsession.h`: it answers `launch` (or `attach`) only after `configurationDone`, so the breakpoints have to be sent without waiting for that answer.
 
@@ -114,7 +116,7 @@ The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's
 
 The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMAP.md`. The main gaps today:
 
-- **Interactive input:** the script's stdin is closed, so `input()` gets EOF. Running it in an embedded anytermqt terminal is Phase 3 of the roadmap.
+- **Interactive input in the Console:** with Run in Terminal off, the script's stdin is closed, so `input()` gets EOF. Turn Run in Terminal on for scripts that read input.
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.
 - **Multiple processes:** subprocesses are not debugged, and there is one session at a time.

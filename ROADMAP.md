@@ -1,6 +1,6 @@
 # Roadmap
 
-PyCharm's debugger is the reference for how anydebugqt should feel. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
+PyCharm's debugger is the reference for how anydebugqt should feel. With anytermqt's terminal (Phase 3) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
 
 Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phase 1 (projects and recents) is built and tested in the sandbox; not yet tried on the Mac.
 
@@ -11,13 +11,13 @@ Make testing easier first: open a folder as a project, and get straight back to 
 | Feature | Model | Notes |
 |---|---|---|
 | Open Folder as a project | File → Open Folder... (PyCharm: Open) | The project is the folder. Its root is the tree's root and the working directory for runs. Loose tabs open at the time stay open and join the project's workspace. |
-| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations when Phase 5 lands. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
+| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations when Phase 7 lands. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
 | Watches per project | Both IDEs | In `workspace.json` while a project is open; the app-wide QSettings list applies with no project. |
 | Breakpoints | n/a | Not saved, by choice: they last as long as their tab. |
-| Interpreter and args from the project | Project interpreter (PyCharm), selected interpreter (VS Code) | The toolbar's Python and Args boxes are the project's `interpreter` and `args`, saved as soon as an edit is finished. With the box empty, a `.venv/` or `venv/` in the root is the default, shown as the placeholder. A relative path is resolved against the root. Pulled forward from Phase 5. |
+| Interpreter and args from the project | Project interpreter (PyCharm), selected interpreter (VS Code) | The toolbar's Python and Args boxes are the project's `interpreter` and `args`, saved as soon as an edit is finished. With the box empty, a `.venv/` or `venv/` in the root is the default, shown as the placeholder. A relative path is resolved against the root. Pulled forward from Phase 7. |
 | Recent files and projects | File → Open Recent | Two lists in QSettings, 10 entries each, with missing paths dropped when the menu opens. The last project reopens at launch (PyCharm's default) unless File → Reopen Last Project at Startup is off; Close Project forgets it. A folder on the command line, or dropped on the Dock icon, opens as the project. |
 | Project tree | Project tool window (PyCharm), Explorer (VS Code) | A left dock, full height, adapted from anyfileqt's `NavPane`; see below. |
-| Debug from the tree | Right-click → Debug 'x.py' | Opens the file and starts it. F5 still runs the current tab: a remembered run target waits for Phase 5's run configurations. |
+| Debug from the tree | Right-click → Debug 'x.py' | Opens the file and starts it. F5 still runs the current tab: a remembered run target waits for Phase 7's run configurations. |
 
 ### Project tree: what comes from anyfileqt
 
@@ -59,7 +59,40 @@ View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. 
 | View long values | "View as..." opens a long string or repr in its own window | `evaluate` (context `clipboard`) | A plain read-only text window is enough to start. |
 | Debugger log out of the console | Not in PyCharm | n/a | Move Log Debugger Traffic into its own dock, so the JSON never floods the console. |
 
-## Phase 3: Breakpoints
+## Phase 3: Terminal (anytermqt)
+
+anytermqt's `qtpyte` widget and `PtySession` give native shells on macOS and Linux (a pty) and Windows (ConPTY), with no other dependencies. Built with its default `pyte` core, which is plain C++17, so no new toolchain: the ghostty core is opt-in and needs a Zig-built libghostty-vt, and isn't used here.
+
+| Feature | PyCharm / VS Code | DAP | Notes |
+|---|---|---|---|
+| Terminal dock | Terminal tool window, integrated terminal | n/a | A bottom dock beside Console, with tabs for more than one. Opens in the project root with the project's venv active: `VIRTUAL_ENV` set and its `bin/` (`Scripts\` on Windows) first on `PATH`, in the session's environment, which is all `activate` does. The shell comes from `$SHELL`, or `ComSpec` on Windows. |
+| Debug in the terminal | Run/Debug console that takes input | launch `console: integratedTerminal`, answered with the `runInTerminal` reverse request | Start the request's `args` in a new terminal tab with its `cwd` and `env`. Gives the script real stdin (`input()`, `getpass`), colours and curses; today `internalConsole` closes stdin and they get EOF. Moved here from run configurations. `internalConsole` stays available. |
+| Terminal colours | n/a | n/a | The terminal palette follows View → Appearance. |
+
+Build: anytermqt by FetchContent at a pinned commit, as anyeditqt is, adding only its `pyte/` and `qtpyte/` directories, with `QTPYTE_VT_BACKEND=pyte` and the Python bindings off.
+
+Needed in anytermqt first: `PtySession::start()` has no working-directory parameter, and both uses need one (`runInTerminal` carries a `cwd`; the dock opens in the project root). A small API addition in each backend: change directory in the child after `fork()` on POSIX, `lpCurrentDirectory` in `CreateProcessW` for ConPTY. Done as an anytermqt PR, like anyeditqt's line-marker PR #3.
+
+Needed here: `DapClient` answers every reverse request with a refusal today (`src/dapclient.cpp`). It has to hand `runInTerminal` to the window and send back its answer, and the `initialize` request has to say `supportsRunInTerminalRequest: true`, or debugpy never asks.
+
+## Phase 4: Language server
+
+`jedi-language-server` (Jedi behind the Language Server Protocol) under the project's interpreter, over stdio, started the way `debugpy.adapter` is. Running it in the project's venv is what makes completion know the venv's packages. Installed with pip like debugpy; without it the editor still works and says what to install. The editor side speaks only LSP, so a different server (basedpyright for types, `ruff server` for lint) can sit beside or replace it later.
+
+LSP uses the same `Content-Length` framing over stdio as DAP. Factor that out of `DapClient` into one JSON-RPC stream that both clients use; what differs is the envelope (LSP is JSON-RPC 2.0, `id`/`method`/`result`; DAP is `seq`/`command`/`body`).
+
+| Feature | PyCharm | LSP | Notes |
+|---|---|---|---|
+| Document sync | n/a | `didOpen`, `didChange` (incremental), `didSave`, `didClose` | anyeditqt's core already reports edits as range deltas, which map onto incremental changes. Positions: LSP counts columns in UTF-16 units by default; negotiate `positionEncodings` (LSP 3.17) or convert, or every non-ASCII line puts diagnostics in the wrong column. |
+| Diagnostics | Inspection highlighting | `publishDiagnostics` | Squiggles under the range, the message on hover, and a count in the status bar. jedi-language-server reports syntax errors; undefined names and unused imports need a linter server such as `ruff server` as well. |
+| Completion | Ctrl+Space, and as you type | `completion`, `completionItem/resolve` | A popup at the caret, with the item's kind and its signature or doc. |
+| Hover and signature help | Quick Documentation, Parameter Info | `hover`, `signatureHelp` | Uses Phase 2's hover signal. While paused, hovering a name shows its value (DAP); otherwise its documentation (LSP). |
+| Go to definition, find references | Cmd+B, Find Usages | `definition`, `references` | Opens the target with `openPath`, including into the venv's `site-packages`. |
+| Rename, format | Shift+F6, Reformat Code | `rename`, `formatting` | Later. |
+
+Needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (or the caret's screen rectangle, for the host to place its own), underline decorations for diagnostic ranges, the hover signal (shared with Phase 2), and Cmd/Ctrl+click on a word. As anyeditqt PRs, like PR #3.
+
+## Phase 5: Breakpoints
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
@@ -69,7 +102,7 @@ View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. 
 | Exception breakpoints | Configured in the breakpoints window | `setExceptionBreakpoints`, `exceptionOptions` | Build the list from `exceptionBreakpointFilters` in the initialize response: raised, uncaught, userUnhandled. Later, add per-exception-type filters. |
 | Function breakpoints | Break on a function by name | `setFunctionBreakpoints` | Low priority. |
 
-## Phase 4: Run control
+## Phase 6: Run control
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
@@ -82,7 +115,7 @@ View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. 
 | Rerun | One button | `disconnect`, then launch again | Keep breakpoints and watches. |
 | Restart frame | Drop Frame | `restartFrame` | debugpy doesn't advertise `supportsRestartFrame`. Skip it unless that changes. |
 
-## Phase 5: Run configurations
+## Phase 7: Run configurations
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
@@ -90,10 +123,9 @@ View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. 
 | `~` and quoting in parameters | Handled like a shell | n/a | Today `~/.ssh/id_rsa` reaches the script literally (seen in the netmiko run). |
 | Interpreter picker | Lists project venvs and system interpreters | n/a | Phase 1 already defaults to the project root's venv. Add a picker listing it, others beside the script, and those on `PATH`, and check each for debugpy with `-c "import debugpy"`. Offer `pip install debugpy` when it's missing. |
 | Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. |
-| Interactive stdin | The Run/Debug console accepts input | launch `console: integratedTerminal`, answered with `runInTerminal` | Today `internalConsole` closes stdin, so `input()` and `getpass` get EOF. Answering `runInTerminal` with an embedded anytermqt terminal would give real input, colours and curses. |
 | Django, Flask, pytest | Run configuration types | launch `django: true`, `jinja: true`, or `module: pytest` | Later. |
 
-## Phase 6: Threads, processes, attach
+## Phase 8: Threads, processes, attach
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
@@ -102,7 +134,7 @@ View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. 
 | Attach to process | Attach to Process by PID | attach `processId` | debugpy injects itself into the process; on macOS that is subject to SIP. |
 | Remote attach | Remote debug server configuration | attach with `connect: {host, port}` | `DapClient`'s TCP transport is kept for this. For example, a debugpy listening inside a container on the jump host. |
 
-## Phase 7: Packaging and release
+## Phase 9: Packaging and release
 
 - `scripts/bundle-linux.sh` and `scripts/bundle-windows.bat`, from anyfileqt's.
 - GitHub Actions: build and test on Linux, with debugpy installed in the runner. Package on all three platforms, following the anyfileqt and anyeditqt workflows.

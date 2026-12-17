@@ -35,6 +35,11 @@ class DapClient : public QObject {
 public:
     // Called with the whole response message: success, message, body.
     using Callback = std::function<void(const QJsonObject &response)>;
+    // Answers a reverse request (one the ADAPTER sends, such as runInTerminal)
+    // at once. Return true with the response body filled in, or false with a
+    // message saying why not.
+    using ReverseHandler =
+        std::function<bool(const QJsonObject &arguments, QJsonObject *body, QString *message)>;
 
     explicit DapClient(QObject *parent = nullptr);
     ~DapClient() override;
@@ -53,6 +58,11 @@ public:
     // debugpy rejects an attach whose arguments key is missing.
     int request(const QString &command, const QJsonObject &arguments = {},
                 Callback callback = {});
+
+    // Who answers the reverse request `command`. Without a handler (or with
+    // an empty one) the request is refused, as every reverse request was
+    // before: an adapter waiting on an answer must get one either way.
+    void setReverseHandler(const QString &command, ReverseHandler handler);
 
     // Requests still waiting for a response. Cleared, with each callback
     // called with success=false, when the connection drops.
@@ -84,6 +94,8 @@ private:
     void onDisconnected();
     void handleMessage(const QJsonObject &msg);
     void failAllPending(const QString &why);
+
+    QHash<QString, ReverseHandler> reverse_;
 
     struct Pending {
         QString command;

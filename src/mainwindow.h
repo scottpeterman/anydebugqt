@@ -1,8 +1,9 @@
 // src/mainwindow.h
 //
 // The debugger window: editor tabs from anyeditqt, a toolbar, the project
-// tree on the left and four docks on the right and bottom (variables, watch,
-// call stack, console). All protocol work goes through DebugSession; this
+// tree on the left, three docks on the right (variables, watch, call stack)
+// and a tabbed panel along the bottom: the Console, the Debugger log while
+// traffic logging is on, and terminal tabs (anytermqt). All protocol work goes through DebugSession; this
 // class only turns its signals into widget state and user actions into its
 // calls.
 //
@@ -24,6 +25,7 @@
 #include "appearance.h"
 #include "debugsession.h"
 #include "project.h"
+#include "terminaltab.h"
 
 class QAction;
 class QActionGroup;
@@ -35,6 +37,7 @@ class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
 class QTabWidget;
+
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -98,6 +101,19 @@ public:
     QLineEdit *pythonField() const { return pythonEdit_; }
     QLineEdit *argsField() const { return argsEdit_; }
     QLineEdit *replField() const { return replInput_; }
+
+    // The bottom panel. Tab 0 is the Console, always there; the Debugger log
+    // follows it while Log Debugger Traffic is on; terminal tabs after that.
+    QTabWidget *bottomPanel() const { return panel_; }
+    QPlainTextEdit *debugLogView() const { return debugLog_; }
+    // A new local shell tab, in the project root (the home folder without a
+    // project), with the project's venv activated. Null if it cannot start;
+    // the Console says why.
+    TerminalTab *newTerminal();
+    QList<TerminalTab *> terminals() const;
+    // The tab the last Run in Terminal run used, if it is still open.
+    TerminalTab *runTerminal() const { return runTab_; }
+    QAction *runInTerminalAction() const { return runInTermAct_; }
     int currentFrameId() const { return currentFrameId_; }
 
 protected:
@@ -150,6 +166,13 @@ private:
     void addVariableItems(QTreeWidgetItem *parent, const QVector<DebugSession::Variable> &vars);
 
     void appendConsole(const QString &text, bool isError);
+    void appendLog(const QString &text);
+    void closePanelTab(int index);
+    void applyTerminalColors(TerminalTab *t);
+    // debugpy's runInTerminal: the script's launcher in its own tab, named
+    // after the script and reused by the next run.
+    bool launchInTerminal(const QStringList &args, const QString &cwd, const QStringList &env,
+                          QString *error);
     void appendConsoleColored(const QString &text, const QColor &color);
     void runRepl();
     bool saveEditor(acedqt::EditorWidget *ed);
@@ -179,6 +202,11 @@ private:
     QTreeWidget *watch_ = nullptr;
     QLineEdit *watchInput_ = nullptr;
     QPlainTextEdit *console_ = nullptr;
+    QWidget *consoleBox_ = nullptr;
+    QTabWidget *panel_ = nullptr;
+    QPlainTextEdit *debugLog_ = nullptr;
+    QPointer<TerminalTab> runTab_;
+    QString runScript_;  // the script of the current run, for its tab's name
     QLineEdit *replInput_ = nullptr;
     QLineEdit *pythonEdit_ = nullptr;
     QLineEdit *argsEdit_ = nullptr;
@@ -198,6 +226,8 @@ private:
     QAction *intoAct_ = nullptr;
     QAction *outAct_ = nullptr;
     QAction *bpAct_ = nullptr;
+    QAction *newTermAct_ = nullptr;
+    QAction *runInTermAct_ = nullptr;
 
     // Normalized path -> editor. The path is what DAP speaks.
     QHash<QString, acedqt::EditorWidget *> editors_;

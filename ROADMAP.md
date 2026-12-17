@@ -2,7 +2,7 @@
 
 PyCharm's debugger is the reference for how anydebugqt should feel. With anytermqt's terminal (Phase 2) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
 
-Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phase 1 (projects and recents) is built and tested in the sandbox; not yet tried on the Mac.
+Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phases 1 (projects and recents) and 2 (the bottom panel) are built and tested in the sandbox; not yet tried on the Mac.
 
 ## Phase 1: Projects and recents (done)
 
@@ -44,7 +44,7 @@ Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes wi
 
 View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. Not themes: one light and one dark look. Hand-built `QPalette`s and Fusion for an explicit choice, because `QStyleHints::setColorScheme()` is Qt 6.8+ and the sandbox builds against 6.4. System follows the desktop through `ApplicationPaletteChange`/`ThemeChange`, which every Qt 6 delivers, rather than the 6.5+ `colorSchemeChanged`. The editor switches between Dayfold and Tomorrow Night with it.
 
-## Phase 2: Bottom panel: console and terminals (anytermqt)
+## Phase 2: Bottom panel: console and terminals (anytermqt) (done)
 
 The Console dock becomes one tabbed panel holding the running app's output and local shells, like PyCharm's Run/Debug and Terminal tool windows sharing the bottom of the window. Pulled forward from the old Terminal phase, ahead of Evaluate, so the rest of the work is tested with a shell beside it.
 
@@ -58,7 +58,7 @@ anytermqt's `qtpyte::TerminalWidget` and `PtySession` give native shells on macO
 | Terminal tabs | Terminal tool window, integrated terminal | n/a | The + button, View → New Terminal and Ctrl+Shift+` open a local shell in a new tab: "Terminal 1", "Terminal 2". Starts in the project root, or the home folder with no project. The shell comes from `$SHELL` (falling back to `/bin/sh`), or `ComSpec` on Windows. When the shell exits, the tab shows the exit code and stays until closed. Closing a tab, or the window, terminates its session. Tabs aren't restored at launch: a shell's state can't be. |
 | Project venv in terminals | PyCharm activates the project interpreter; VS Code sends the activate command | n/a | With a project venv, the shell is started and then sent `source <venv>/bin/activate` (`activate.fish` for fish, `activate.bat` for cmd), as VS Code does. Setting `VIRTUAL_ENV` and `PATH` in the environment alone doesn't survive on macOS: the login shell needed to get the user's PATH (a bundle launched from the Dock inherits launchd's minimal one) runs `path_helper` from `/etc/zprofile`, which moves `/usr/bin` ahead of the venv. |
 | Terminal look | n/a | n/a | The palette follows View → Appearance; the font is the console's monospace font. |
-| Run in a terminal tab | Run/Debug console that takes input | launch `console: integratedTerminal`, answered with the `runInTerminal` reverse request | A toolbar toggle, off by default. When on, the request's `args` start in a tab named after the script, with its `cwd` and `env`, reused on the next run. Gives the script real stdin (`input()`, `getpass`), colours and curses; with `internalConsole` stdin is closed and they get EOF. The Console tab keeps the debugger's own messages and the REPL. |
+| Run in a terminal tab | Run/Debug console that takes input | launch `console: integratedTerminal`, answered with the `runInTerminal` reverse request | Debug → Run in Terminal, also on the toolbar, off by default and saved app-wide. When on, the request's `args` start in a tab named after the script, with its `cwd` and `env`, reused on the next run. Gives the script real stdin (`input()`, `getpass`), colours and curses; with `internalConsole` stdin is closed and they get EOF. The Console tab keeps the debugger's own messages and the REPL. |
 
 Build: anytermqt by FetchContent, pinned to `bea4985` (v0.2.3), as anyeditqt is, adding only its `pyte/` and `qtpyte/` directories, with `QTPYTE_VT_BACKEND=pyte`, `QTPYTE_BUILD_TESTS` and `QTPYTE_BUILD_APP` off, and the Python bindings off. No changes to anytermqt: other projects depend on it, and the pin means its next release is never a surprise here. If a change ever becomes unavoidable, vendor `pyte/` and `qtpyte/` into `third_party/` rather than patching upstream.
 
@@ -151,6 +151,7 @@ Needed in anyeditqt's `EditorWidget`: a completion popup anchored at the caret (
 ## Known issues
 
 - Windows has never been built. Path comparison between the editor and debugpy's frames, with drive-letter case, is the first suspect.
-- With Log Debugger Traffic on, each output line appears twice: once inside the JSON message and once as text. This goes away when the log moves to its own tab (Phase 2).
 - `dap_smoke.py` still uses `debugpy --listen` over TCP. That's fine for its purpose, checking the environment, but it isn't the path the app uses any more. It could gain a `--stdio` mode that matches the app.
 - anyeditqt's `THIRD_PARTY_NOTICES.md` has no section for the Network Tech grammars (see this repo's notices).
+- Terminal tabs and Run in Terminal are tested on Linux with `/bin/sh` only. The macOS login shell, its `path_helper`, and zsh's handling of the activate line need a check on the Mac; Windows (ConPTY, `activate.bat`) has never been run.
+- `runInTerminal`'s `env` entries with a null value (unset this variable) are ignored: a pty session can add to the inherited environment, not remove from it.

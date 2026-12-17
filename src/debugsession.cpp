@@ -91,6 +91,33 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
     connect(&client_, &DapClient::protocolError, this,
             [this](const QString &m) { Q_EMIT errorOccurred(tr("DAP: %1").arg(m)); });
 
+    // debugpy asks for this only when initialize said it may: see
+    // onAdapterStarted. The script is then started by its launcher, inside a
+    // terminal tab, and its stdin is that terminal.
+    client_.setReverseHandler(
+        "runInTerminal", [this](const QJsonObject &a, QJsonObject *, QString *message) {
+            if (!launcher_ || !runningInTerminal_) {
+                *message = tr("not running in a terminal");
+                return false;
+            }
+            QStringList args;
+            for (const QJsonValue &v : a.value("args").toArray()) args << v.toString();
+            QStringList env;
+            const QJsonObject e = a.value("env").toObject();
+            // A null value means "unset"; a pty session can only add to the
+            // inherited environment, so those are left as they are.
+            for (auto it = e.begin(); it != e.end(); ++it)
+                if (!it.value().isNull()) env << it.key() + "=" + it.value().toString();
+            QString err;
+            if (!launcher_(args, a.value("cwd").toString(), env, a.value("title").toString(),
+                           &err)) {
+                *message = err.isEmpty() ? tr("could not start a terminal") : err;
+                Q_EMIT errorOccurred(tr("run in terminal failed: %1").arg(*message));
+                return false;
+            }
+            return true;  // processId is optional, and debugpy does not need it
+        });
+
     // stdout is the DAP stream (DapClient reads it); stderr is the adapter's
     // own, where an interpreter without debugpy says so.
     process_.setReadChannel(QProcess::StandardOutput);
@@ -157,6 +184,7 @@ bool DebugSession::start(const QString &script, const QStringList &args,
 
     const QString interpreter = resolveInterpreter(python_);
     const QString cwd = workingDir.isEmpty() ? fi.absolutePath() : workingDir;
+    runningInTerminal_ = runInTerminal_ && bool(launcher_);
 
     QStringList argv{QStringLiteral("-m"), QStringLiteral("debugpy.adapter")};
     if (!debugpyLogDir_.isEmpty()) {
@@ -181,8 +209,10 @@ bool DebugSession::start(const QString &script, const QStringList &args,
         {"cwd", cwd},
         {"python", QJsonArray{interpreter}},
         {"pythonArgs", QJsonArray{QStringLiteral("-Xfrozen_modules=off")}},
-        {"console", "internalConsole"},
-        {"redirectOutput", true},
+        // internalConsole: output as output events. integratedTerminal: the
+        // terminal shows it, so redirecting it as well would print it twice.
+        {"console", runningInTerminal_ ? "integratedTerminal" : "internalConsole"},
+        {"redirectOutput", !runningInTerminal_},
         {"justMyCode", true},
         // Otherwise print() output sits in a pipe buffer until the script
         // ends, which in a debugger means "until you stop stepping".
@@ -230,7 +260,7 @@ void DebugSession::onAdapterStarted() {
                            {"linesStartAt1", true},
                            {"columnsStartAt1", true},
                            {"supportsVariableType", true},
-                           {"supportsRunInTerminalRequest", false}};
+                           {"supportsRunInTerminalRequest", runningInTerminal_}};
     client_.request("initialize", init, [this](const QJsonObject &r) {
         if (!r.value("success").toBool()) {
             // Connected, sent initialize, lost the connection before any

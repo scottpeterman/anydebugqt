@@ -1,0 +1,223 @@
+// tests/test_panel.cpp
+//
+// The bottom panel: the Console tab, terminal tabs on anytermqt, and scripts
+// run in a terminal through debugpy's runInTerminal. Terminals run /bin/sh,
+// so what is typed and what comes back is the same on every machine.
+#include <QAction>
+#include <QDir>
+#include <QFile>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QPointer>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+
+#include <ostream>
+
+#include "mainwindow.h"
+#include "terminaltab.h"
+#include "testutil.h"
+
+// For CHECK_EQ on QStrings: found by argument-dependent lookup.
+inline std::ostream &operator<<(std::ostream &o, const QString &s) {
+    return o << s.toStdString();
+}
+
+namespace {
+
+MainWindow *makeWindow() {
+    qputenv("SHELL", "/bin/sh");
+    auto *w = new MainWindow();
+    w->pythonField()->setText(testPython());
+    w->resize(1280, 820);
+    w->show();
+    return w;
+}
+
+QAction *action(MainWindow *w, const char *name) {
+    return w->findChild<QAction *>(QString::fromUtf8(name));
+}
+
+void finish(MainWindow *w) {
+    w->stopDebugging();
+    waitFor([&] { return !w->session()->isActive(); }, 10000);
+    delete w;
+}
+
+bool shows(TerminalTab *t, const QString &text, int ms = 10000) {
+    return waitFor([&] { return t->text().contains(text); }, ms);
+}
+
+QString writeFile(const QString &path, const QByteArray &data) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly)) f.write(data);
+    return path;
+}
+
+}  // namespace
+
+TEST(the_console_is_the_first_tab_and_cannot_be_closed) {
+    auto *w = makeWindow();
+    QTabWidget *p = w->bottomPanel();
+    CHECK_EQ(p->count(), 1);
+    CHECK(p->widget(0)->isAncestorOf(w->consoleView()));
+    CHECK(p->tabBar()->tabButton(0, QTabBar::RightSide) == nullptr);
+    Q_EMIT p->tabCloseRequested(0);
+    CHECK_EQ(p->count(), 1);
+    finish(w);
+}
+
+TEST(a_new_terminal_starts_in_the_project_root) {
+    QTemporaryDir root;
+    auto *w = makeWindow();
+    CHECK(w->openProject(root.path()));
+    TerminalTab *t = w->newTerminal();
+    if (!t) { CHECK(false); finish(w); return; }
+    CHECK_EQ(w->bottomPanel()->currentWidget(), static_cast<QWidget *>(t));
+    CHECK_EQ(w->bottomPanel()->tabText(w->bottomPanel()->currentIndex()),
+             QStringLiteral("Terminal 1"));
+    t->send("echo at:$(pwd)\r");
+    CHECK(shows(t, "at:" + QDir(root.path()).canonicalPath()));
+    // The app's own working directory is put back.
+    CHECK(QDir::currentPath() != QDir(root.path()).canonicalPath());
+    TerminalTab *t2 = w->newTerminal();
+    CHECK(t2 != nullptr);
+    CHECK_EQ(w->terminals().size(), 2);
+    CHECK_EQ(w->bottomPanel()->tabText(w->bottomPanel()->indexOf(t2)),
+             QStringLiteral("Terminal 2"));
+    finish(w);
+}
+
+TEST(a_terminal_without_a_project_starts_in_the_home_folder) {
+    auto *w = makeWindow();
+    TerminalTab *t = w->newTerminal();
+    if (!t) { CHECK(false); finish(w); return; }
+    t->send("echo at:$(pwd)\r");
+    CHECK(shows(t, "at:" + QDir::home().canonicalPath()));
+    finish(w);
+}
+
+TEST(a_terminal_activates_the_project_venv) {
+    QTemporaryDir root;
+    // Enough of a venv to be found and activated: pyvenv.cfg, a python, and
+    // an activate script that leaves a mark.
+    writeFile(root.filePath(".venv/pyvenv.cfg"), "home = /usr/bin\n");
+    writeFile(root.filePath(".venv/bin/activate"), "ANYDEBUG_VENV_MARK=yes; export ANYDEBUG_VENV_MARK\n");
+    CHECK(QFile::link(QStandardPaths::findExecutable(testPython()), root.filePath(".venv/bin/python")));
+    auto *w = makeWindow();
+    w->pythonField()->clear();  // the project's venv is the default
+    CHECK(w->openProject(root.path()));
+    TerminalTab *t = w->newTerminal();
+    if (!t) { CHECK(false); finish(w); return; }
+    t->send("echo mark-$ANYDEBUG_VENV_MARK\r");
+    if (!shows(t, "mark-yes")) {
+        CHECK(false);
+        std::fprintf(stderr, "%s\n", qUtf8Printable(t->text()));
+    }
+    finish(w);
+}
+
+TEST(activation_commands_suit_the_shell) {
+    CHECK_EQ(TerminalTab::activationCommand("/bin/zsh", "/p/.venv"),
+             QStringLiteral(". '/p/.venv/bin/activate'"));
+    CHECK_EQ(TerminalTab::activationCommand("/usr/local/bin/fish", "/p/.venv"),
+             QStringLiteral("source '/p/.venv/bin/activate.fish'"));
+    CHECK_EQ(TerminalTab::activationCommand("/bin/bash", "/it's/.venv"),
+             QStringLiteral(". '/it'\\''s/.venv/bin/activate'"));
+    CHECK(TerminalTab::activationCommand("/bin/bash", QString()).isEmpty());
+    QTemporaryDir root;
+    writeFile(root.filePath("v/pyvenv.cfg"), "");
+    CHECK_EQ(TerminalTab::venvForPython(root.filePath("v/bin/python")),
+             QDir(root.filePath("v")).absolutePath());
+    CHECK(TerminalTab::venvForPython("/usr/bin/python3").isEmpty());
+}
+
+TEST(an_exited_shell_keeps_its_tab_with_the_exit_code) {
+    auto *w = makeWindow();
+    TerminalTab *t = w->newTerminal();
+    if (!t) { CHECK(false); finish(w); return; }
+    t->send("exit 3\r");
+    CHECK(waitFor([&] { return t->hasExited(); }, 10000));
+    CHECK_EQ(t->exitCode(), 3);
+    CHECK(shows(t, "[process exited with code 3]"));
+    const int i = w->bottomPanel()->indexOf(t);
+    CHECK(i > 0);
+    CHECK(w->bottomPanel()->tabText(i).contains("exited 3"));
+    finish(w);
+}
+
+TEST(closing_a_terminal_tab_removes_it) {
+    auto *w = makeWindow();
+    TerminalTab *t = w->newTerminal();
+    if (!t) { CHECK(false); finish(w); return; }
+    QPointer<TerminalTab> guard(t);
+    Q_EMIT w->bottomPanel()->tabCloseRequested(w->bottomPanel()->indexOf(t));
+    CHECK_EQ(w->bottomPanel()->count(), 1);
+    // deleteLater() is only honoured from an event loop; the tests have none.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(guard.isNull());
+    finish(w);
+}
+
+TEST(run_in_terminal_gives_the_script_stdin) {
+    QTemporaryDir dir;
+    const QString script = dir.filePath("ask.py");
+    QFile::copy(fixture("ask.py"), script);
+    auto *w = makeWindow();
+    action(w, "runInTerminal")->setChecked(true);
+    if (!w->openPath(script)) { CHECK(false); finish(w); return; }
+    for (int run = 0; run < 2; ++run) {
+        const QString who = run ? QStringLiteral("again") : QStringLiteral("anydebug");
+        const QPointer<TerminalTab> previous = w->runTerminal();
+        action(w, "start")->trigger();
+        // A new tab each run, in the old one's place: the old one still shows
+        // its own "name?".
+        CHECK(waitFor([&] {
+            TerminalTab *r = w->runTerminal();
+            return r && r != previous && r->text().contains("name?");
+        }, 30000));
+        QPointer<TerminalTab> t = w->runTerminal();
+        if (!t || t == previous) break;
+        CHECK_EQ(w->bottomPanel()->tabText(w->bottomPanel()->indexOf(t)).left(6),
+                 QStringLiteral("ask.py"));
+        t->send(who.toUtf8() + "\r");
+        CHECK(shows(t, "hello " + who));
+        CHECK(previous.isNull() || w->bottomPanel()->indexOf(previous) < 0);
+        CHECK(waitFor([&] { return !w->session()->isActive(); }, 20000));
+        // Shown in the terminal, not echoed into the console as well.
+        CHECK(!w->consoleView()->toPlainText().contains("hello " + who));
+        CHECK(w->consoleView()->toPlainText().contains("exited with code 0"));
+        // The next run reuses the tab.
+        CHECK_EQ(w->terminals().size(), 1);
+    }
+    action(w, "runInTerminal")->setChecked(false);  // not left on for later cases
+    finish(w);
+}
+
+// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-panel.png and -panel-dark.png: a
+// project with a terminal tab in front, in both appearances.
+TEST(panel_screenshot) {
+    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    if (shot.isEmpty()) return;
+    QTemporaryDir root;
+    QFile::copy(fixture("sample.py"), root.filePath("sample.py"));
+    auto *w = makeWindow();
+    CHECK(w->openProject(root.path()));
+    w->openPath(root.filePath("sample.py"));
+    TerminalTab *t = w->newTerminal();
+    if (!t) { CHECK(false); finish(w); return; }
+    t->send("ls -la; printf '\\033[32mgreen\\033[0m \\033[33myellow\\033[0m \\033[1mbold\\033[0m\\n'\r");
+    shows(t, "yellow ");
+    pump(300);
+    w->setAppearance(appearance::Mode::Light);
+    pump(300);
+    w->grab().save(shot + "-panel.png");
+    w->setAppearance(appearance::Mode::Dark);
+    pump(300);
+    w->grab().save(shot + "-panel-dark.png");
+    w->setAppearance(appearance::Mode::System);
+    finish(w);
+}

@@ -15,6 +15,8 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QTemporaryDir config;
     qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+    // ~/.anydebug/settings.json is the user's own; the tests get their own.
+    qputenv("ANYDEBUG_SETTINGS", (config.path() + "/anydebug/settings.json").toUtf8());
     // The freedesktop trash lives under XDG_DATA_HOME; the tree's Delete
     // tests move files there.
     // It has to exist: Qt does not create a missing parent for Trash/, and

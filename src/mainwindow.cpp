@@ -91,8 +91,24 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     dark_ = appearance::apply(qApp, appearance_);
     palette_ = dark_ ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
 
+    // Fonts before any widget exists, so nothing is laid out twice.
+    baseUiFont_ = QApplication::font();
+    QString settingsError;
+    const bool settingsOk = settings_.load(&settingsError);
+    QApplication::setFont(AppSettings::resolve(settings_.uiFontSpec(), baseUiFont_));
+    connect(&settings_, &AppSettings::changed, this, [this] {
+        applyFonts();
+        statusBar()->showMessage(tr("Settings reloaded"), 4000);
+    });
+    connect(&settings_, &AppSettings::loadFailed, this, [this](const QString &m) {
+        appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(m), true);
+        statusBar()->showMessage(tr("settings.json not applied; see the Console"), 8000);
+    });
+
     buildActions();
     buildDocks();
+    if (!settingsOk)
+        appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(settingsError), true);
 
     stateLabel_ = new QLabel(tr("Idle"), this);
     statusBar()->addPermanentWidget(stateLabel_);
@@ -241,6 +257,11 @@ void MainWindow::buildActions() {
         const appearance::Mode mode = m.mode;
         connect(a, &QAction::triggered, this, [this, mode] { setAppearance(mode); });
     }
+    QAction *openSettings = view->addAction(tr("Open &Settings File"), this,
+                                            [this] { openPath(settings_.path()); });
+    openSettings->setObjectName("openSettings");
+    openSettings->setToolTip(tr("~/.anydebug/settings.json: fonts for the app, the editor "
+                                "and the terminals. Applied when saved."));
     newTermAct_ = view->addAction(tr("New &Terminal"), this, [this] { newTerminal(); });
     newTermAct_->setObjectName("newTerminal");
     // Control on every platform, as VS Code's: on a Mac Qt::CTRL would be
@@ -301,7 +322,7 @@ void MainWindow::buildActions() {
 
 void MainWindow::buildDocks() {
     QMenu *view = menuBar()->findChild<QMenu *>("viewMenu");
-    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    const QFont mono = terminalFont();
     auto dock = [&](const QString &title, const QString &name, QWidget *w,
                     Qt::DockWidgetArea area) {
         auto *d = new QDockWidget(title, this);
@@ -566,8 +587,7 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     }
     auto *ed = new EditorWidget(tabs_);
     ed->setEditorPalette(palette_);
-    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    ed->setEditorFont(mono);
+    ed->setEditorFont(editorFont());
     if (grammar_) ed->setGrammar(grammar_.get());
     QString err;
     if (!ed->openFile(key, &err)) {
@@ -1307,7 +1327,7 @@ QList<TerminalTab *> MainWindow::terminals() const {
 
 void MainWindow::applyTerminalColors(TerminalTab *t) {
     t->setColors(palette_, dark_);
-    t->setTerminalFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    t->setTerminalFont(terminalFont());
 }
 
 TerminalTab *MainWindow::newTerminal() {
@@ -1399,6 +1419,29 @@ void MainWindow::closePanelTab(int index) {
         t->terminate();
         t->deleteLater();
     }
+}
+
+// --- fonts -------------------------------------------------------------------
+
+QFont MainWindow::editorFont() const {
+    return AppSettings::resolve(settings_.editorFontSpec(),
+                                QFontDatabase::systemFont(QFontDatabase::FixedFont));
+}
+
+QFont MainWindow::terminalFont() const {
+    return AppSettings::resolve(settings_.terminalFontSpec(),
+                                QFontDatabase::systemFont(QFontDatabase::FixedFont));
+}
+
+void MainWindow::applyFonts() {
+    QApplication::setFont(AppSettings::resolve(settings_.uiFontSpec(), baseUiFont_));
+    const QFont ed = editorFont();
+    for (EditorWidget *e : std::as_const(editors_)) e->setEditorFont(ed);
+    const QFont term = terminalFont();
+    for (QWidget *w : {static_cast<QWidget *>(console_), static_cast<QWidget *>(replInput_),
+                       static_cast<QWidget *>(debugLog_)})
+        w->setFont(term);
+    for (TerminalTab *t : terminals()) t->setTerminalFont(term);
 }
 
 void MainWindow::runRepl() {

@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `59 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `63 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -51,6 +51,7 @@ These write `/tmp/shot.png` (paused inside `add()`, with variables and watches f
 - **`MainWindow` does not reopen the last project by itself.** `main.cpp` calls `reopenLastProject()`, so a test window always starts empty. A new test that constructs `MainWindow` gets this automatically, but only from that main.
 - **Mouse events go to `editor->viewport()`, not to the editor.** That is the same rule as in anyeditqt. An event sent to the scroll area itself is dropped without any error.
 - **`repaint()` does not paint offscreen.** Use `grab()`.
+- **`~/.anydebug/settings.json` is redirected too.** `tests/main.cpp` sets `ANYDEBUG_SETTINGS` to a file in the temporary directory, and `tests/test_settings.cpp` gives each of its cases a file of its own and puts the app font back afterwards.
 - **Terminal tests run `/bin/sh`.** `tests/test_panel.cpp` sets `SHELL` so a developer's zsh or fish config never decides a result.
 - **`deleteLater()` needs an event loop, and the tests have none.** A test that waits for a closed tab to be deleted calls `QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)` first.
 - **Probing debugpy by hand:** a small Python script speaking DAP over a socket is the quickest way to find out what debugpy actually does. That is how both handshake quirks in `src/debugsession.h` were found. Pass a non-empty `arguments` object to `attach`.

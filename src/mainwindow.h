@@ -23,6 +23,7 @@
 #include "acedqt/editorwidget.h"
 #include "acedqt/palette.h"
 #include "appearance.h"
+#include "appsettings.h"
 #include "debugsession.h"
 #include "project.h"
 #include "terminaltab.h"
@@ -114,6 +115,14 @@ public:
     // The tab the last Run in Terminal run used, if it is still open.
     TerminalTab *runTerminal() const { return runTab_; }
     QAction *runInTerminalAction() const { return runInTermAct_; }
+
+    // ~/.anydebug/settings.json. Its fonts are applied when the window is
+    // built and again whenever the file changes.
+    AppSettings *appSettings() { return &settings_; }
+    QFont editorFont() const;
+    // The terminals, and the Console, Debugger log and REPL line with them.
+    QFont terminalFont() const;
+    void applyFonts();
     int currentFrameId() const { return currentFrameId_; }
 
 protected:
@@ -181,6 +190,8 @@ private:
     void resetBreakpointKinds();
 
     DebugSession session_;
+    AppSettings settings_;
+    QFont baseUiFont_;  // the platform's, before settings.json changed it
     std::unique_ptr<Project> project_;
     QString defaultPython_;  // the session's own default, before any setPython()
     bool restoring_ = false; // a project's state is being put back: don't save

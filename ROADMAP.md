@@ -68,6 +68,10 @@ Needed here for Run in a terminal tab: `DapClient` answers every reverse request
 
 Tests: the panel's tabs (Console can't be closed, the log tab follows the option, + opens a terminal), a terminal started with `/bin/sh` in the project root answering `pwd` with the root, a venv project's terminal resolving `python` inside the venv, an exited shell leaving its tab and exit code, and a `runInTerminal` run reading a line from stdin.
 
+### Also in Phase 2: settings.json
+
+`~/.anydebug/settings.json` holds app-wide settings a person edits; machine-local state (window layout, recents) stays in QSettings. To start, three fonts: `ui` (the app's widgets), `editor`, and `terminal` (terminals, Console, Debugger Log, REPL line), each a `family` and a `size` in points, empty or 0 for the system's. Written with the defaults on first launch, opened in a tab by View → Open Settings File, watched and applied on save. A file that doesn't parse is reported and never overwritten. A settings dialog comes later; it will write this file rather than replace it.
+
 ## Phase 3: Evaluate and variables
 
 | Feature | PyCharm | DAP | Notes |

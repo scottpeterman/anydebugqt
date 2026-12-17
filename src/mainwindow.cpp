@@ -14,6 +14,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QComboBox>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -31,6 +32,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include "aced/document.h"
 #include "aced/grammar.h"
 #include "grammarpath.h"
 #include "projecttree.h"
@@ -211,6 +213,10 @@ void MainWindow::buildActions() {
         [this] {
             if (EditorWidget *ed = currentEditor()) toggleBreakpoint(ed, ed->cursor().row);
         });
+    debug->addSeparator();
+    // PyCharm's Evaluate Expression: Option+F8. Qt::ALT is Option on a Mac.
+    add(&evalAct_, tr("&Evaluate Expression..."), "evaluate", QKeySequence(Qt::ALT | Qt::Key_F8),
+        [this] { openEvaluate(); });
     debug->addSeparator();
     QAction *raised = debug->addAction(tr("Break on &Raised Exceptions"));
     raised->setCheckable(true);
@@ -1040,7 +1046,7 @@ void MainWindow::updateActions() {
     startAct_->setText(paused ? tr("&Continue") : tr("&Start"));
     stopAct_->setEnabled(!idle);
     pauseAct_->setEnabled(s == DebugSession::State::Running);
-    for (QAction *a : {overAct_, intoAct_, outAct_}) a->setEnabled(paused);
+    for (QAction *a : {overAct_, intoAct_, outAct_, evalAct_}) a->setEnabled(paused);
     bpAct_->setEnabled(currentEditor() != nullptr);
     // Read-only rather than disabled during a run. Disabling a field that has
     // the cursor makes Qt move focus and, on macOS, reset the input method,
@@ -1124,6 +1130,9 @@ void MainWindow::clearExecution() {
 void MainWindow::clearPausedViews() {
     ++varsGen_;
     ++watchGen_;
+    ++evalGen_;
+    // The result's children came from references that end with the pause.
+    if (evalDialog_) evalDialog_->resultTree()->clear();
     frames_.clear();
     currentFrameId_ = 0;
     {
@@ -1208,7 +1217,9 @@ void MainWindow::fillChildren(QTreeWidgetItem *item) {
     if (ref <= 0 || item->data(0, kLoadedRole).toBool()) return;
     item->setData(0, kLoadedRole, true);
     QTreeWidget *tree = item->treeWidget();
-    int *counter = (tree == watch_) ? &watchGen_ : &varsGen_;
+    int *counter = (tree == watch_) ? &watchGen_
+                   : (evalDialog_ && tree == evalDialog_->resultTree()) ? &evalGen_
+                                                                        : &varsGen_;
     const int gen = *counter;
     session_.variables(ref, [this, gen, counter, item, tree](QVector<DebugSession::Variable> vars) {
         // The generation check is what makes `item` safe to touch: every path
@@ -1442,6 +1453,106 @@ void MainWindow::applyFonts() {
                        static_cast<QWidget *>(debugLog_)})
         w->setFont(term);
     for (TerminalTab *t : terminals()) t->setTerminalFont(term);
+}
+
+// --- evaluate expression ---------------------------------------------------
+
+QString MainWindow::expressionAt(const std::string &line, int column) {
+    const int n = static_cast<int>(line.size());
+    column = std::clamp(column, 0, n);
+    // Bytes of a Python identifier: ASCII letters, digits and _, plus every
+    // byte of a multi-byte UTF-8 sequence (non-ASCII identifiers).
+    const auto ident = [](char ch) {
+        const auto c = static_cast<unsigned char>(ch);
+        return c == '_' || std::isalnum(c) || c >= 0x80;
+    };
+    int end = column;
+    // In a name or just after one: "data|" gives data, as in PyCharm.
+    if ((end >= n || !ident(line[end])) && end > 0 && ident(line[end - 1])) --end;
+    if (end >= n || !ident(line[end])) return QString();
+    int start = end;
+    while (end < n && ident(line[end])) ++end;
+    // Leftwards through dots too, so the qualifier comes along: a caret on
+    // "host" in "self.conn.host" gives the whole reference.
+    while (start > 0 && (ident(line[start - 1]) || line[start - 1] == '.')) --start;
+    // Not ".x" or "3.x": a name starts with a letter or _.
+    while (start < end && (line[start] == '.' || std::isdigit(static_cast<unsigned char>(line[start]))))
+        ++start;
+    return QString::fromUtf8(line.data() + start, end - start);
+}
+
+EvaluateDialog *MainWindow::openEvaluate() {
+    if (session_.state() != DebugSession::State::Stopped) {
+        statusBar()->showMessage(tr("Evaluate needs a paused program"), 4000);
+        return nullptr;
+    }
+    if (!evalDialog_) {
+        evalDialog_ = new EvaluateDialog(this);
+        evalDialog_->setHistory(QSettings("anydebugqt", "anydebugqt")
+                                    .value("evaluateHistory").toStringList());
+        connect(evalDialog_->resultTree(), &QTreeWidget::itemExpanded, this,
+                &MainWindow::fillChildren);
+        connect(evalDialog_, &EvaluateDialog::evaluateRequested, this,
+                &MainWindow::evaluateInDialog);
+        connect(evalDialog_, &EvaluateDialog::addWatchRequested, this, [this](const QString &e) {
+            if (e.isEmpty()) return;
+            addWatch(e);
+            statusBar()->showMessage(tr("Added to Watches: %1").arg(e), 4000);
+        });
+    }
+    QString prefill;
+    if (EditorWidget *ed = currentEditor()) {
+        if (ed->hasSelection()) {
+            prefill = QString::fromStdString(ed->document()->textInRange(ed->selection())).trimmed();
+        } else {
+            const aced::Position c = ed->cursor();
+            if (c.row >= 0 && c.row < ed->document()->lineCount())
+                prefill = expressionAt(ed->document()->line(c.row), c.column);
+        }
+    }
+    // Keep what is there when the editor offers nothing, as PyCharm does.
+    if (!prefill.isEmpty() || evalDialog_->expression().isEmpty())
+        evalDialog_->setExpression(prefill);
+    evalDialog_->show();
+    evalDialog_->raise();
+    evalDialog_->activateWindow();
+    evalDialog_->expressionBox()->setFocus(Qt::OtherFocusReason);
+    return evalDialog_;
+}
+
+void MainWindow::evaluateInDialog(const QString &expression) {
+    if (!evalDialog_) return;
+    const QString e = expression.trimmed();
+    if (e.isEmpty()) return;
+    evalDialog_->remember(e);
+    QSettings("anydebugqt", "anydebugqt").setValue("evaluateHistory", evalDialog_->history());
+    QTreeWidget *tree = evalDialog_->resultTree();
+    ++evalGen_;
+    tree->clear();
+    auto *item = new QTreeWidgetItem(tree, QStringList{e});
+    if (session_.state() != DebugSession::State::Stopped) {
+        item->setText(1, tr("not paused"));
+        return;
+    }
+    item->setText(1, tr("evaluating..."));
+    const int gen = evalGen_;
+    // "repl", as PyCharm's dialog: statements are allowed as well as
+    // expressions, and their side effects happen.
+    session_.evaluate(e, currentFrameId_, "repl", [this, gen, item, tree](DebugSession::EvalResult r) {
+        if (gen != evalGen_) return;
+        {
+            const QSignalBlocker b(tree);
+            item->setText(1, r.result);
+            item->setText(2, r.ok ? r.type : QString());
+            item->setToolTip(1, r.result);
+            item->setForeground(1, r.ok ? QBrush()
+                                        : QBrush(dark_ ? QColor(0xff, 0x6b, 0x6b)
+                                                       : QColor(0xc6, 0x28, 0x28)));
+            setLazyChildren(item, r.ok ? r.ref : 0);
+        }
+        // Opened one level, as PyCharm shows a result; itemExpanded loads it.
+        if (r.ok && r.ref > 0) item->setExpanded(true);
+    });
 }
 
 void MainWindow::runRepl() {

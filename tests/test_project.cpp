@@ -4,6 +4,8 @@
 // (ported from anyfileqt's navtree cases, plus files and exclusions), the
 // recent lists, and the window opening, restoring and debugging in a project.
 #include <QAction>
+#include <QApplication>
+#include <QStyleHints>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTreeWidget>
 
+#include "appearance.h"
 #include "fsutil.h"
 #include "mainwindow.h"
 #include "project.h"
@@ -500,4 +503,72 @@ TEST(window_project_screenshot_when_asked) {
     CHECK(waitFor([&] { return w.projectTree()->isIdle(); }));
     pump(200);
     w.grab().save(shot + "-project.png");
+    w.setAppearance(appearance::Mode::Dark);
+    pump(200);
+    w.grab().save(shot + "-project-dark.png");
+    w.setAppearance(appearance::Mode::System);
+}
+
+// --- appearance ---------------------------------------------------------------
+
+TEST(appearance_light_dark_and_system_drive_chrome_and_editor) {
+    const QPalette before = qApp->palette();
+    MainWindow w;
+    QTemporaryDir t;
+    const QString r = rootOf(t);
+    put(r + "/a.py");
+    EditorWidget *ed = w.openPath(r + "/a.py");
+    CHECK(ed != nullptr);
+
+    w.setAppearance(appearance::Mode::Dark);
+    CHECK(w.isDark());
+    CHECK(qApp->palette().color(QPalette::Window).lightness() < 128);
+    CHECK(w.editorPalette().background() == acedqt::Palette::tomorrowNight().background());
+    CHECK(action(&w, "appearanceDark")->isChecked());
+    CHECK(appearance::saved() == appearance::Mode::Dark);
+
+    w.setAppearance(appearance::Mode::Light);
+    CHECK(!w.isDark());
+    CHECK(qApp->palette().color(QPalette::Window).lightness() >= 128);
+    CHECK(w.editorPalette().background() == acedqt::Palette::dayfold().background());
+
+    // System puts back what the platform gave, and the editor follows it.
+    w.setAppearance(appearance::Mode::System);
+    CHECK(qApp->palette().color(QPalette::Window) == before.color(QPalette::Window));
+    CHECK_EQ(w.isDark(), appearance::systemIsDark());
+
+    // A new window starts in the saved mode.
+    w.setAppearance(appearance::Mode::Dark);
+    {
+        MainWindow w2;
+        CHECK(w2.isDark());
+        CHECK(action(&w2, "appearanceDark")->isChecked());
+    }
+    w.setAppearance(appearance::Mode::System);
+}
+
+TEST(appearance_system_follows_a_desktop_change) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    // Where the platform reports a real scheme, that is what System follows,
+    // and a palette change alone cannot fake a desktop switch. The offscreen
+    // platform reports Unknown, which is the path this case exercises.
+    if (QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Unknown) return;
+#endif
+    const QPalette before = qApp->palette();
+    MainWindow w;
+    w.setAppearance(appearance::Mode::System);
+    const bool was = w.isDark();
+    // The desktop switching: what a platform theme change looks like to Qt.
+    qApp->setPalette(was ? appearance::lightPalette() : appearance::darkPalette());
+    pump(50);
+    CHECK_EQ(w.isDark(), !was);
+    qApp->setPalette(before);
+    pump(50);
+    CHECK_EQ(w.isDark(), was);
+    // With an explicit choice, a desktop change is ignored.
+    w.setAppearance(appearance::Mode::Light);
+    qApp->setPalette(appearance::darkPalette());
+    pump(50);
+    CHECK(!w.isDark());
+    w.setAppearance(appearance::Mode::System);
 }

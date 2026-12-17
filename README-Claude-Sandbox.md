@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `91 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `95 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
 
 ## 3. Looking at the window
 
@@ -44,6 +44,14 @@ ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests evaluate_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests view_value_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests language_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests assist_screenshot
+```
+
+The README's images come from two cases, run under Xvfb with the real xcb platform so fonts render as on a desktop and the shots can include tooltips, the completion list and separate dialogs (they grab the screen, not the window):
+
+```bash
+ANYDEBUG_SHOT=/tmp/readme QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/anydebug_tests window_readme_screenshots
+ANYDEBUG_SHOT=/tmp/readme QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/anydebug_tests readme_feature_screenshots
+for f in light dark terminal completion hover hover-value references evaluate; do cp /tmp/readme-$f.png screenshots/anydebugqt-$f.png; done
 ```
 
 These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark), and from `panel_screenshot` `/tmp/shot-panel.png` and `-panel-dark.png` (a terminal tab in front, in each appearance). The last one writes the README's `/tmp/readme-light.png` and `/tmp/readme-dark.png`: `tests/fixtures/netdemo/inventory.py` paused on the third pass through its loop. Under Xvfb with `QT_QPA_PLATFORM=xcb` the fonts render as on a desktop; copy the two files to `screenshots/anydebugqt-light.png` and `-dark.png`.

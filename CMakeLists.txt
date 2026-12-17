@@ -83,6 +83,8 @@ add_library(anydebug_lib STATIC
     src/recents.h
     src/fsutil.cpp
     src/fsutil.h
+    src/appearance.cpp
+    src/appearance.h
 )
 target_include_directories(anydebug_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(anydebug_lib PUBLIC acedqt::core Qt6::Widgets Qt6::Network)

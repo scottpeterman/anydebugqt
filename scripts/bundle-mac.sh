@@ -10,6 +10,7 @@
 #   ./scripts/bundle-mac.sh --install
 #   ./scripts/bundle-mac.sh --sign "Developer ID Application: ..." --dmg
 #   ./scripts/bundle-mac.sh --zip
+#   ./scripts/bundle-mac.sh --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 #
 # anyfileqt's bundle-mac.sh, with anyeditqt's grammar-corpus checks put back:
 # anydebugqt ships Resources/grammars.json, which anyfile does not. Every guard
@@ -24,6 +25,14 @@
 # the newest ~/Qt/6.*/macos, then whatever find_package finds.
 #
 # ONE ARCHITECTURE, by default the one this Mac is. --arch overrides.
+#
+# WHICH SDK is chosen by LINKING, not by asking xcrun. Command Line Tools can
+# carry an SDK newer than its own linker understands -- MacOSX27.0.sdk beside
+# MacOSX26.5.sdk, with xcrun defaulting to 27 -- and then every link fails
+# with "ld: tapi error: malformed file ... libSystem.tbd: unknown
+# architecture", starting with CMake's own compiler check. So each installed
+# SDK, newest first, links a trivial program, and the first that links is
+# passed as CMAKE_OSX_SYSROOT. --sdk overrides.
 #
 # THE ORDER MATTERS:
 #   1. cmake configure and build, with MACOSX_BUNDLE on the target. The build
@@ -41,6 +50,7 @@ cd "${ROOT}"
 BUILD_DIR="build-mac"
 QTPREFIX="${CMAKE_PREFIX_PATH:-}"
 SIGN_ID=""
+SDK=""
 MAKE_DMG=0
 MAKE_ZIP=0
 INSTALL=0
@@ -56,11 +66,13 @@ while [[ $# -gt 0 ]]; do
         --arch) ARCH="$2"; shift 2 ;;
         --arch=*) ARCH="${1#*=}"; shift ;;
         --sign) SIGN_ID="$2"; shift 2 ;;
+        --sdk) SDK="$2"; shift 2 ;;
+        --sdk=*) SDK="${1#*=}"; shift ;;
         --dmg) MAKE_DMG=1; shift ;;
         --zip) MAKE_ZIP=1; shift ;;
         --install) INSTALL=1; shift ;;
         --build-dir) BUILD_DIR="$2"; shift 2 ;;
-        -h|--help) sed -n '3,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -89,6 +101,65 @@ if [[ -n "${QTPREFIX}" ]]; then
         || die "${QTPREFIX} has no lib/cmake/Qt6 in it. The prefix is the
      directory holding bin/, lib/ and include/ -- e.g. ~/Qt/6.10.3/macos."
 fi
+
+# --- SDK -------------------------------------------------------------------
+#
+# A trivial C program linked against each candidate. Linking, not compiling:
+# the 27.0 SDK compiles fine and fails only when ld reads libSystem.tbd, which
+# is also why CMake's error appears under "Check for working C compiler".
+
+sdkLinks() {
+    local sdk="$1" tmp
+    tmp="$(mktemp -d)"
+    printf 'int main(void){return 0;}\n' > "${tmp}/t.c"
+    if xcrun clang -isysroot "${sdk}" -arch "${ARCH}" "${tmp}/t.c" -o "${tmp}/t" >/dev/null 2>&1; then
+        rm -rf "${tmp}"; return 0
+    fi
+    rm -rf "${tmp}"; return 1
+}
+
+if [[ -n "${SDK}" ]]; then
+    [[ -d "${SDK}" ]] || die "--sdk ${SDK}: no such directory"
+    sdkLinks "${SDK}" || die "--sdk ${SDK} cannot link a trivial program for ${ARCH}"
+else
+    # Every versioned SDK in Command Line Tools and in Xcode, plus whatever
+    # xcrun calls the default. Versioned names only from the globs: the
+    # unversioned MacOSX.sdk is a symlink to one of them.
+    CANDIDATES=()
+    for d in /Library/Developer/CommandLineTools/SDKs \
+             "$(xcode-select -p 2>/dev/null)/Platforms/MacOSX.platform/Developer/SDKs"; do
+        [[ -d "${d}" ]] || continue
+        for sdk in "${d}"/MacOSX[0-9]*.sdk; do
+            [[ -d "${sdk}" ]] && CANDIDATES+=("${sdk}")
+        done
+    done
+    DEFAULT_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+    [[ -n "${DEFAULT_SDK}" ]] && CANDIDATES+=("${DEFAULT_SDK}")
+    [[ ${#CANDIDATES[@]} -gt 0 ]] || die "no macOS SDK found; install the Command Line Tools
+     with: xcode-select --install"
+
+    # Newest first by the version in the name; sort -V, for the 6.9/6.10
+    # reason given for Qt above.
+    SORTED="$(for c in "${CANDIDATES[@]}"; do
+                  v="$(basename "$(cd "${c}" && pwd -P)" .sdk)"; v="${v#MacOSX}"
+                  echo "${v:-0} ${c}"
+              done | sort -Vr -k1,1 | awk '!seen[$1]++ {print $2}')"
+    while read -r sdk; do
+        [[ -z "${sdk}" ]] && continue
+        if sdkLinks "${sdk}"; then
+            SDK="${sdk}"; break
+        fi
+        say "skipping $(basename "$(cd "${sdk}" && pwd -P)"): this linker cannot link against it"
+    done <<<"${SORTED}"
+    [[ -n "${SDK}" ]] || die "none of the installed SDKs can link a trivial program:
+$(sed 's/^/     /' <<<"${SORTED}")
+     The Command Line Tools may need reinstalling."
+fi
+SDK="$(cd "${SDK}" && pwd -P)"
+# Exported as well as passed to CMake, so anything that calls xcrun on its
+# own agrees with the build.
+export SDKROOT="${SDK}"
+say "SDK: ${SDK}"
 
 VERSION="$(sed -n 's/^project(anydebugqt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 [[ -n "${VERSION}" ]] || die "could not read the version out of CMakeLists.txt"
@@ -122,11 +193,23 @@ if [[ -n "${QTPREFIX}" && -f "${BUILD_DIR}/CMakeCache.txt" ]]; then
     fi
 fi
 
+# A build directory configured against a different SDK is wiped too. That
+# covers the one left behind by a configure that failed on the broken SDK:
+# CMake caches its compiler checks, and would go on reporting a "broken"
+# compiler that is now fine.
+if [[ -f "${BUILD_DIR}/CMakeCache.txt" ]]; then
+    CACHED_SDK="$(sed -n 's/^CMAKE_OSX_SYSROOT:[A-Z]*=//p' "${BUILD_DIR}/CMakeCache.txt")"
+    if [[ "${CACHED_SDK}" != "${SDK}" ]]; then
+        say "${BUILD_DIR} was configured against SDK '${CACHED_SDK:-default}'; wiping it"
+        rm -rf "${BUILD_DIR}"
+    fi
+fi
+
 # Every option passed EXPLICITLY. option() honours an existing cache entry, so
 # a default changed in CMakeLists.txt does not reach a build directory that
 # already exists.
 CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=OFF
-            "-DCMAKE_OSX_ARCHITECTURES=${ARCH}")
+            "-DCMAKE_OSX_ARCHITECTURES=${ARCH}" "-DCMAKE_OSX_SYSROOT=${SDK}")
 # NOT -DCMAKE_MACOSX_BUNDLE=ON: that applies to every executable, tests
 # included. anydebugqt carries MACOSX_BUNDLE as a target property instead.
 [[ -n "${QTPREFIX}" ]] && CMAKE_ARGS+=("-DCMAKE_PREFIX_PATH=${QTPREFIX}")

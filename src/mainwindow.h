@@ -21,10 +21,12 @@
 
 #include "acedqt/editorwidget.h"
 #include "acedqt/palette.h"
+#include "appearance.h"
 #include "debugsession.h"
 #include "project.h"
 
 class QAction;
+class QActionGroup;
 class QDockWidget;
 class QMenu;
 class ProjectTree;
@@ -77,6 +79,13 @@ public:
     // Opens path and starts debugging it. Right-click > Debug in the tree.
     void debugFile(const QString &path);
 
+    // View > Appearance. Saved app-wide. The editor follows: the dark palette
+    // (Tomorrow Night) on a dark result, the light one (Dayfold) on a light.
+    void setAppearance(appearance::Mode m);
+    appearance::Mode appearanceMode() const { return appearance_; }
+    bool isDark() const { return dark_; }
+    const acedqt::Palette &editorPalette() const { return palette_; }
+
     // F5: start the current tab's script, or continue if paused.
     void startOrContinue();
     void stopDebugging();
@@ -93,6 +102,10 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *e) override;
+    // Follows the desktop while the appearance is System. Not
+    // QStyleHints::colorSchemeChanged, which is Qt 6.5+: ApplicationPalette-
+    // Change and ThemeChange are delivered on every Qt 6.
+    bool event(QEvent *e) override;
 
 private:
     void buildActions();
@@ -104,6 +117,7 @@ private:
     void restoreWorkspace();
     void setWatches(const QStringList &expressions);
     void updatePythonPlaceholder();
+    void applyEditorColors(bool dark);
     void rebuildRecentMenu();
     void openFolderDialog();
     // Asks once about every modified tab; then closes them all.
@@ -147,6 +161,9 @@ private:
     std::unique_ptr<Project> project_;
     QString defaultPython_;  // the session's own default, before any setPython()
     bool restoring_ = false; // a project's state is being put back: don't save
+    appearance::Mode appearance_ = appearance::Mode::System;
+    bool dark_ = false;      // what the appearance resolved to
+    QActionGroup *appearanceGroup_ = nullptr;
     std::unique_ptr<aced::Grammar> grammar_;
     acedqt::Palette palette_;
 

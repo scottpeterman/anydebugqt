@@ -40,6 +40,10 @@ Changed:
 
 Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes without collapsing, a stalled look-ahead, an unreadable folder) are ported. New cases cover exclusions, file rows, file operations, restoring expanded folders, `.anydebugqt/` round trips, broken settings files, venv detection, the recent lists, and the window restoring a project, following renames and deletes, and debugging from the tree with the root as working directory.
 
+### Also in Phase 1: light and dark
+
+View → Appearance: System, Light, Dark, taken from anyeditqt's `app/theme.*`. Not themes: one light and one dark look. Hand-built `QPalette`s and Fusion for an explicit choice, because `QStyleHints::setColorScheme()` is Qt 6.8+ and the sandbox builds against 6.4. System follows the desktop through `ApplicationPaletteChange`/`ThemeChange`, which every Qt 6 delivers, rather than the 6.5+ `colorSchemeChanged`. The editor switches between Dayfold and Tomorrow Night with it.
+
 ## Phase 2: Evaluate and variables
 
 | Feature | PyCharm | DAP | Notes |

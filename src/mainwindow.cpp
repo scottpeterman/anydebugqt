@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
@@ -81,6 +82,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     bpTimer_.setSingleShot(true);
     bpTimer_.setInterval(150);
     connect(&bpTimer_, &QTimer::timeout, this, &MainWindow::flushBreakpoints);
+
+    // Before any editor exists, so the first tab already has the right
+    // colours.
+    appearance_ = appearance::saved();
+    dark_ = appearance::apply(qApp, appearance_);
+    palette_ = dark_ ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
 
     buildActions();
     buildDocks();
@@ -187,6 +194,27 @@ void MainWindow::buildActions() {
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
     view->setObjectName("viewMenu");
+    QMenu *look = view->addMenu(tr("&Appearance"));
+    appearanceGroup_ = new QActionGroup(this);
+    appearanceGroup_->setExclusive(true);
+    const struct {
+        const char *label;
+        appearance::Mode mode;
+        const char *name;
+    } modes[] = {{"&System", appearance::Mode::System, "appearanceSystem"},
+                 {"&Light", appearance::Mode::Light, "appearanceLight"},
+                 {"&Dark", appearance::Mode::Dark, "appearanceDark"}};
+    for (const auto &m : modes) {
+        QAction *a = look->addAction(tr(m.label));
+        a->setObjectName(m.name);
+        a->setCheckable(true);
+        a->setData(static_cast<int>(m.mode));
+        a->setChecked(m.mode == appearance_);
+        appearanceGroup_->addAction(a);
+        const appearance::Mode mode = m.mode;
+        connect(a, &QAction::triggered, this, [this, mode] { setAppearance(mode); });
+    }
+    view->addSeparator();
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&About anydebugqt"), this, [this] {
@@ -1140,7 +1168,8 @@ void MainWindow::appendConsole(const QString &text, bool isError) {
     QTextCursor c(console_->document());
     c.movePosition(QTextCursor::End);
     QTextCharFormat fmt;
-    if (isError) fmt.setForeground(QColor(0xc6, 0x28, 0x28));
+    // A red that reads on either background.
+    if (isError) fmt.setForeground(dark_ ? QColor(0xff, 0x6b, 0x6b) : QColor(0xc6, 0x28, 0x28));
     c.insertText(text, fmt);
     console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
 }
@@ -1166,4 +1195,38 @@ void MainWindow::runRepl() {
     session_.evaluate(expr, currentFrameId_, "repl", [this](DebugSession::EvalResult r) {
         if (!r.result.isEmpty()) appendConsole(r.result + "\n", !r.ok);
     });
+}
+
+// --- appearance --------------------------------------------------------------
+
+void MainWindow::setAppearance(appearance::Mode m) {
+    appearance_ = m;
+    appearance::save(m);
+    for (QAction *a : appearanceGroup_->actions())
+        a->setChecked(a->data().toInt() == static_cast<int>(m));
+    applyEditorColors(appearance::apply(qApp, m));
+}
+
+void MainWindow::applyEditorColors(bool dark) {
+    dark_ = dark;
+    palette_ = dark ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
+    for (EditorWidget *ed : std::as_const(editors_)) ed->setEditorPalette(palette_);
+    // The band behind the line the debugger stopped on is the palette's too.
+    for (Decoration &d : decorations_) {
+        if (!d.editor || !d.highlightId) continue;
+        const int row = d.editor->rowHighlightRow(d.highlightId);
+        d.editor->removeRowHighlight(d.highlightId);
+        d.highlightId = row >= 0 ? d.editor->addRowHighlight(row, palette_.executionLineColor()) : 0;
+    }
+}
+
+bool MainWindow::event(QEvent *e) {
+    if ((e->type() == QEvent::ApplicationPaletteChange || e->type() == QEvent::ThemeChange) &&
+        appearance_ == appearance::Mode::System) {
+        // Only while following the desktop: with Light or Dark the palette
+        // change came from apply() itself.
+        const bool now = appearance::systemIsDark();
+        if (now != dark_) applyEditorColors(now);
+    }
+    return QMainWindow::event(e);
 }

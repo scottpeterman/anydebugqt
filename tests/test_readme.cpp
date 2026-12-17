@@ -85,6 +85,7 @@ TEST(readme_feature_screenshots) {
     w.setDiagnosticsDelay(50);
     CHECK(w.openProject(r));
     w.pythonField()->setText(testPython());
+    w.restartLanguageServer();  // see test_language.cpp
     EditorWidget *ed = w.openPath(r + "/inventory.py");
     if (!ed || !waitFor([&] { return w.languageService()->isReady(); }, 60000)) {
         CHECK(false);

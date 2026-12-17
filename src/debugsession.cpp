@@ -3,20 +3,17 @@
 
 #include <QDir>
 #include <QFileInfo>
-#include <QHostAddress>
 #include <QJsonArray>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
-#include <QTcpServer>
 #include <algorithm>
 
 namespace {
 
-// debugpy needs a moment to open its port after the process starts, and how
-// long varies with the machine and the interpreter. Retry rather than sleep.
-constexpr int kConnectIntervalMs = 100;
-constexpr int kConnectAttempts = 150;  // 15s
-constexpr int kKillAfterMs = 2000;
+// How long the adapter gets to exit after disconnect before it is killed.
+// It normally goes in well under a second; the launcher it started kills the
+// script on its way out.
+constexpr int kKillAfterMs = 3000;
 
 QVector<DebugSession::Variable> parseVariables(const QJsonArray &arr) {
     QVector<DebugSession::Variable> out;
@@ -76,29 +73,15 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
 #else
     python_ = "python3";
 #endif
-    connectTimer_.setSingleShot(true);
-    connectTimer_.setInterval(kConnectIntervalMs);
-    connect(&connectTimer_, &QTimer::timeout, this, &DebugSession::tryConnect);
     killTimer_.setSingleShot(true);
     killTimer_.setInterval(kKillAfterMs);
     connect(&killTimer_, &QTimer::timeout, this, [this] {
         if (process_.state() != QProcess::NotRunning) {
-            killed_ = true;
+            if (!exited_) killed_ = true;
             process_.kill();
         }
     });
 
-    connect(&client_, &DapClient::connected, this, &DebugSession::onConnected);
-    connect(&client_, &DapClient::connectFailed, this, [this](const QString &) {
-        if (state_ != State::Starting || client_.isConnected()) return;
-        if (process_.state() != QProcess::Running) return;  // finished() reports it
-        if (++connectAttempts_ < kConnectAttempts) {
-            connectTimer_.start();
-        } else {
-            Q_EMIT errorOccurred(tr("could not connect to debugpy on port %1").arg(port_));
-            stop();
-        }
-    });
     connect(&client_, &DapClient::eventReceived, this, &DebugSession::onEvent);
     connect(&client_, &DapClient::disconnected, this, [this] {
         // The adapter going away with the process still up means the session
@@ -108,10 +91,10 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
     connect(&client_, &DapClient::protocolError, this,
             [this](const QString &m) { Q_EMIT errorOccurred(tr("DAP: %1").arg(m)); });
 
-    connect(&process_, &QProcess::readyReadStandardOutput, this, [this] {
-        const QString s = outDecoder_.decode(process_.readAllStandardOutput());
-        if (!s.isEmpty()) Q_EMIT output(s, false);
-    });
+    // stdout is the DAP stream (DapClient reads it); stderr is the adapter's
+    // own, where an interpreter without debugpy says so.
+    process_.setReadChannel(QProcess::StandardOutput);
+    connect(&process_, &QProcess::started, this, &DebugSession::onAdapterStarted);
     connect(&process_, &QProcess::readyReadStandardError, this, [this] {
         const QString s = errDecoder_.decode(process_.readAllStandardError());
         if (s.isEmpty()) return;
@@ -172,49 +155,53 @@ bool DebugSession::start(const QString &script, const QStringList &args,
         return false;
     }
 
-    // A free port, asked of the OS. There is a window between closing this
-    // listener and debugpy binding the port; on a desktop it does not matter.
-    {
-        QTcpServer probe;
-        if (!probe.listen(QHostAddress::LocalHost, 0)) {
-            Q_EMIT errorOccurred(tr("no free local port: %1").arg(probe.errorString()));
-            return false;
-        }
-        port_ = probe.serverPort();
-    }
+    const QString interpreter = resolveInterpreter(python_);
+    const QString cwd = workingDir.isEmpty() ? fi.absolutePath() : workingDir;
 
-    QStringList argv;
-    // Silences debugpy's "frozen modules" warning on 3.11+. Older interpreters
-    // ignore -X options they do not know.
-    argv << "-Xfrozen_modules=off" << "-m" << "debugpy";
+    QStringList argv{QStringLiteral("-m"), QStringLiteral("debugpy.adapter")};
     if (!debugpyLogDir_.isEmpty()) {
         QDir().mkpath(debugpyLogDir_);
-        argv << "--log-to" << debugpyLogDir_;
+        // The adapter passes this on to the launcher and the debuggee, so one
+        // directory gets all four logs (adapter, launcher, server, pydevd).
+        argv << "--log-dir" << debugpyLogDir_;
     }
-    argv << "--listen"
-         << QStringLiteral("127.0.0.1:%1").arg(port_) << "--wait-for-client"
-         << fi.absoluteFilePath() << args;
+
+    // What the adapter is asked to run. "python" is the interpreter for the
+    // SCRIPT; the adapter runs under the same one. -Xfrozen_modules=off
+    // silences debugpy's 3.11+ warning and keeps frozen stdlib modules from
+    // hiding breakpoints; older interpreters ignore -X options they do not
+    // know. internalConsole: output comes back as output events, and stdin is
+    // not connected, so input() gets EOF instead of blocking.
+    launchArgs_ = QJsonObject{
+        {"name", "anydebugqt"},
+        {"type", "python"},
+        {"request", "launch"},
+        {"program", fi.absoluteFilePath()},
+        {"args", QJsonArray::fromStringList(args)},
+        {"cwd", cwd},
+        {"python", QJsonArray{interpreter}},
+        {"pythonArgs", QJsonArray{QStringLiteral("-Xfrozen_modules=off")}},
+        {"console", "internalConsole"},
+        {"redirectOutput", true},
+        {"justMyCode", true},
+        // Otherwise print() output sits in a pipe buffer until the script
+        // ends, which in a debugger means "until you stop stepping".
+        {"env", QJsonObject{{"PYTHONUNBUFFERED", "1"}, {"PYTHONIOENCODING", "utf-8"}}},
+    };
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    // Otherwise print() output sits in a pipe buffer until the script ends,
-    // which in a debugger means "until you stop stepping".
     env.insert("PYTHONUNBUFFERED", "1");
     env.insert("PYTHONIOENCODING", "utf-8");
     process_.setProcessEnvironment(env);
-    process_.setWorkingDirectory(workingDir.isEmpty() ? fi.absolutePath() : workingDir);
-    // No console to type into yet, so input() gets EOF at once instead of
-    // blocking on a pipe nobody writes to.
-    process_.setStandardInputFile(QProcess::nullDevice());
-    const QString interpreter = resolveInterpreter(python_);
+    process_.setWorkingDirectory(cwd);
     process_.setProgram(interpreter);
     process_.setArguments(argv);
 
-    outDecoder_.resetState();
     errDecoder_.resetState();
     stderrTail_.clear();
     exitCode_ = 0;
     killed_ = false;
-    connectAttempts_ = 0;
+    exited_ = false;
     configured_ = false;
     finishing_ = false;
     thread_ = 0;
@@ -227,21 +214,15 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     if (!debugpyLogDir_.isEmpty())
         Q_EMIT output(tr("[anydebugqt] debugpy logs: %1\n").arg(debugpyLogDir_), false);
     process_.start();
-    connectTimer_.start();
     return true;
 }
 
-void DebugSession::tryConnect() {
-    if (state_ != State::Starting || client_.isConnected()) return;
-    if (process_.state() != QProcess::Running) {
-        // Still launching: try again shortly. Finished: finished() reports it.
-        if (process_.state() == QProcess::Starting) connectTimer_.start();
-        return;
-    }
-    client_.connectToAdapter(QStringLiteral("127.0.0.1"), port_);
-}
-
-void DebugSession::onConnected() {
+void DebugSession::onAdapterStarted() {
+    if (state_ != State::Starting) return;
+    // The pipe is usable the moment the process exists. initialize is
+    // written now and read whenever the adapter's Python gets to it, so a
+    // slow interpreter start is no race at all.
+    client_.useDevice(&process_);
     const QJsonObject init{{"clientID", "anydebugqt"},
                            {"clientName", "anydebugqt"},
                            {"adapterID", "debugpy"},
@@ -258,21 +239,18 @@ void DebugSession::onConnected() {
             Q_EMIT errorOccurred(
                 client_.isConnected()
                     ? tr("initialize failed: %1").arg(failureText(r))
-                    : tr("the connection to debugpy closed before it answered initialize "
-                         "(%1). Debug > Log Debugger Traffic records what debugpy saw.")
+                    : tr("the debug adapter went away before it answered initialize "
+                         "(%1). Its stderr is above; Debug > Log Debugger Traffic also "
+                         "has debugpy write its logs.")
                           .arg(client_.lastError().isEmpty() ? failureText(r)
                                                              : client_.lastError()));
             stop();
             return;
         }
-        // Non-empty on purpose; see the header. redirectOutput off because
-        // the process's own pipes already carry stdout and stderr.
-        const QJsonObject attach{{"name", "anydebugqt"},
-                                 {"justMyCode", true},
-                                 {"redirectOutput", false}};
-        client_.request("attach", attach, [this](const QJsonObject &a) {
+        // Answered only after configurationDone; see the header.
+        client_.request("launch", launchArgs_, [this](const QJsonObject &a) {
             if (!a.value("success").toBool() && !finishing_) {
-                Q_EMIT errorOccurred(tr("attach failed: %1").arg(failureText(a)));
+                Q_EMIT errorOccurred(tr("launch failed: %1").arg(failureText(a)));
                 stop();
             }
         });
@@ -392,11 +370,14 @@ void DebugSession::onEvent(const QString &event, const QJsonObject &body) {
         Q_EMIT output(body.value("output").toString(), cat == "stderr");
     } else if (event == "exited") {
         exitCode_ = body.value("exitCode").toInt();
+        exited_ = true;
     } else if (event == "terminated") {
-        // The script is done. The process exits on its own; finished() ends
-        // the session. The kill timer covers a process that lingers.
+        // The script is done. The adapter waits for the client to say
+        // goodbye; then stdin is closed, it exits, and finished() ends the
+        // session. The kill timer covers an adapter that lingers.
         finishing_ = true;
-        client_.disconnectFromAdapter();
+        client_.request("disconnect", QJsonObject{},
+                        [this](const QJsonObject &) { process_.closeWriteChannel(); });
         killTimer_.start();
     }
 }
@@ -466,13 +447,17 @@ void DebugSession::evaluate(const QString &expression, int frameId, const QStrin
 
 void DebugSession::stop() {
     if (state_ == State::Idle) return;
+    // A script that already ended on its own was not stopped by anyone.
+    if (!exited_) killed_ = true;
+    if (finishing_ && killTimer_.isActive()) return;  // already on its way out
     finishing_ = true;
-    connectTimer_.stop();
-    if (client_.isConnected()) {
-        client_.request("disconnect", QJsonObject{{"terminateDebuggee", true}});
+    if (client_.isConnected() && process_.state() == QProcess::Running) {
+        // terminateDebuggee: the adapter has its launcher end the script,
+        // answers, and exits once stdin closes.
+        client_.request("disconnect", QJsonObject{{"terminateDebuggee", true}},
+                        [this](const QJsonObject &) { process_.closeWriteChannel(); });
         killTimer_.start();
     } else if (process_.state() != QProcess::NotRunning) {
-        killed_ = true;
         process_.kill();
     } else {
         finish();
@@ -480,30 +465,37 @@ void DebugSession::stop() {
 }
 
 void DebugSession::onProcessFinished(int exitCode, QProcess::ExitStatus status) {
-    if (status == QProcess::CrashExit) killed_ = true;
-    // Whatever is left in the pipes, before saying it is over.
-    const QString out = outDecoder_.decode(process_.readAllStandardOutput());
-    if (!out.isEmpty()) Q_EMIT output(out, false);
+    if (status == QProcess::CrashExit && !exited_) killed_ = true;
+    // Decided BEFORE the stream is closed: closing it emits disconnected(),
+    // whose handler would otherwise stop() and finish() the session first.
+    const bool diedEarly = state_ == State::Starting && !configured_ && !finishing_;
+    finishing_ = true;
+    // The rest of the DAP stream first -- the exited event and the disconnect
+    // response can be sitting in the pipe -- then the adapter's stderr.
+    client_.deviceClosed(tr("the debug adapter exited (code %1)").arg(exitCode));
     const QString err = errDecoder_.decode(process_.readAllStandardError());
     if (!err.isEmpty()) {
         stderrTail_ = (stderrTail_ + err).right(2000);
         Q_EMIT output(err, true);
     }
-    if (state_ == State::Starting && !configured_ && !finishing_) {
+    if (diedEarly) {
         QString why = stderrTail_.trimmed();
-        if (why.contains("No module named debugpy"))
+        // "No module named debugpy" from a shim, "No module named 'debugpy'"
+        // from python -m debugpy.adapter itself.
+        if (why.contains("No module named") && why.contains("debugpy"))
             why = tr("debugpy is not installed for %1 (%1 -m pip install debugpy)")
                       .arg(process_.program());
         Q_EMIT errorOccurred(tr("the debuggee exited before the debugger attached: %1")
                                  .arg(why.isEmpty() ? tr("exit code %1").arg(exitCode) : why));
     }
-    if (exitCode_ == 0) exitCode_ = exitCode;
+    // The script's exit code is the exited event's. Without one (it never
+    // ran, or was killed) the adapter's is the best there is.
+    if (!exited_) exitCode_ = exitCode;
     finish();
 }
 
 void DebugSession::finish() {
     if (state_ == State::Idle) return;
-    connectTimer_.stop();
     killTimer_.stop();
     client_.disconnectFromAdapter();
     configured_ = false;

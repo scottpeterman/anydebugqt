@@ -40,7 +40,9 @@ public:
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     QApplication::setApplicationName("anydebugqt");
-    QApplication::setOrganizationName("anydebugqt");
+    // No organization name: Qt puts per-app data under <org>/<app>, and with
+    // both "anydebugqt" the debugpy logs landed in anydebugqt/anydebugqt/.
+    // Settings are unaffected -- MainWindow names them explicitly.
     QApplication::setApplicationVersion(QStringLiteral(ANYDEBUG_VERSION));
 
     QCommandLineParser cli;

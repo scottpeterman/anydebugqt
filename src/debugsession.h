@@ -4,23 +4,27 @@
 // handshake, and the protocol state that the UI needs (where it stopped, what
 // the variables are). The UI never sees a JSON object.
 //
-// THE HANDSHAKE debugpy actually wants, confirmed against debugpy 1.8:
+// HOW IT RUNS: `python -m debugpy.adapter`, spoken to over its stdin and
+// stdout, as VS Code does. The adapter starts the script itself in answer to
+// a launch request. There is no TCP between this app and debugpy: see
+// dapclient.h for why that matters on a managed Mac.
+//
+// THE HANDSHAKE debugpy actually wants, confirmed against debugpy 1.8.22 on
+// Python 3.12 and 3.13:
 //
 //   initialize            -> response
-//   attach {non-empty}    -> (no response yet)
+//   launch {program,...}  -> (no response yet)
 //                         <- event initialized
 //   setBreakpoints xN     -> responses
 //   setExceptionBreakpoints
 //   configurationDone     -> response
-//                         <- response to attach, at last
+//                         <- response to launch, at last
 //
-// An attach with an empty arguments object is rejected outright
-// ("AttachRequest.__init__() missing ... 'arguments'"), and waiting for the
-// attach response before sending breakpoints never ends.
+// Waiting for the launch response before sending breakpoints never ends.
+// (attach behaves the same way, and rejects an empty arguments object.)
 //
-// The debuggee is started as `python -m debugpy --listen 127.0.0.1:PORT
-// --wait-for-client script`, so its stdout and stderr belong to our QProcess
-// and come out of output(), not out of DAP output events.
+// The script's stdout and stderr arrive as DAP output events, its exit code
+// as an exited event. The adapter's own stderr comes out of output() too.
 #pragma once
 
 #include <QHash>
@@ -145,8 +149,7 @@ Q_SIGNALS:
 
 private:
     void setState(State s);
-    void tryConnect();
-    void onConnected();
+    void onAdapterStarted();
     void onEvent(const QString &event, const QJsonObject &body);
     void onProcessFinished(int exitCode, QProcess::ExitStatus status);
     void sendBreakpoints(const QString &path);
@@ -154,17 +157,16 @@ private:
     void finish();
 
     DapClient client_;
-    QProcess process_;
-    QTimer connectTimer_;
+    QProcess process_;      // python -m debugpy.adapter; stdin/stdout carry DAP
     QTimer killTimer_;
-    QStringDecoder outDecoder_{QStringDecoder::Utf8};
     QStringDecoder errDecoder_{QStringDecoder::Utf8};
     QString python_;
     QStringList exceptionFilters_{"uncaught"};
     QHash<QString, QVector<int>> breakpoints_;
     State state_ = State::Idle;
-    quint16 port_ = 0;
-    int connectAttempts_ = 0;
+    // The launch request, built in start() and sent once initialize answers.
+    QJsonObject launchArgs_;
+    bool exited_ = false;  // the script ended on its own (exited event)
     bool configured_ = false;  // configurationDone sent
     bool finishing_ = false;
     int thread_ = 0;           // thread of the last stop

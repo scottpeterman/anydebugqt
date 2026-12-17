@@ -78,10 +78,9 @@ src/debugsession.*   one run: the debugpy process, the handshake, stops, steppin
 src/mainwindow.*     editor tabs and the docks; turns session signals into UI
 ```
 
-The session starts the script as `python -m debugpy --listen 127.0.0.1:PORT --wait-for-client script.py` and connects to it. That means the script's stdout and stderr come straight off the process's pipes. debugpy's own handshake differs from what a reading of the DAP spec suggests in two ways, and both are written up in `src/debugsession.h`:
+The session runs `python -m debugpy.adapter` and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event.
 
-- The `attach` request must have non-empty arguments, or debugpy rejects it.
-- debugpy does not answer `attach` until after `configurationDone`.
+debugpy differs from a plain reading of the DAP spec in one way, written up in `src/debugsession.h`: it answers `launch` (or `attach`) only after `configurationDone`, so the breakpoints have to be sent without waiting for that answer.
 
 The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's `EditorWidget`: `addLineMarker`, `markerLaneClicked`, `lineMarkersChanged` and `addRowHighlight`.
 
@@ -89,7 +88,7 @@ The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's
 
 - **Interactive input:** the script's stdin is closed, so `input()` gets EOF.
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
-- **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. This is a small step from here.
+- **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.
 - **Multiple processes:** subprocesses are not debugged, and there is one session at a time.
 - **Platforms:** built and tested on Linux. The macOS packaging script has not been run on a Mac yet, and there is no Windows script. On Windows, path comparison between the editor and debugpy's frames is the likeliest thing to need work, because of drive-letter case.
 

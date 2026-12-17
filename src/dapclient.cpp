@@ -27,18 +27,48 @@ DapClient::~DapClient() {
 }
 
 void DapClient::connectToAdapter(const QString &host, quint16 port) {
+    if (device_) deviceClosed(QStringLiteral("switched to TCP"));
     buffer_.clear();
     lastError_.clear();
     socket_.abort();
     socket_.connectToHost(host, port);
 }
 
+void DapClient::useDevice(QIODevice *device) {
+    socket_.abort();
+    disconnect(deviceRead_);
+    buffer_.clear();
+    lastError_.clear();
+    device_ = device;
+    deviceRead_ = connect(device_, &QIODevice::readyRead, this, &DapClient::onReadyRead);
+}
+
+void DapClient::deviceClosed(const QString &why) {
+    if (!device_ || closing_) return;
+    closing_ = true;
+    disconnect(deviceRead_);
+    // Whatever is still buffered was sent before the close: the last events
+    // (exited, terminated) and the disconnect response arrive exactly then.
+    onReadyRead();
+    device_ = nullptr;
+    lastError_ = why;
+    failAllPending("disconnected: " + why);
+    buffer_.clear();
+    closing_ = false;
+    Q_EMIT disconnected();
+}
+
 void DapClient::disconnectFromAdapter() {
+    if (device_) {
+        deviceClosed(QStringLiteral("closed by anydebugqt"));
+        return;
+    }
     if (socket_.state() == QAbstractSocket::UnconnectedState) return;
     socket_.disconnectFromHost();
 }
 
 bool DapClient::isConnected() const {
+    if (device_) return true;
     return socket_.state() == QAbstractSocket::ConnectedState;
 }
 
@@ -64,7 +94,8 @@ int DapClient::request(const QString &command, const QJsonObject &arguments,
     pending_.insert(seq, Pending{command, std::move(callback)});
     const QByteArray framed = frame(msg);
     Q_EMIT traffic(true, QJsonDocument(msg).toJson(QJsonDocument::Compact));
-    socket_.write(framed);
+    if (device_) device_->write(framed);
+    else socket_.write(framed);
     return seq;
 }
 
@@ -105,7 +136,7 @@ bool DapClient::takeMessage(QByteArray &buffer, QByteArray *body, QString *error
 }
 
 void DapClient::onReadyRead() {
-    buffer_.append(socket_.readAll());
+    buffer_.append(device_ ? device_->readAll() : socket_.readAll());
     for (;;) {
         QByteArray body;
         QString err;
@@ -114,6 +145,10 @@ void DapClient::onReadyRead() {
                 Q_EMIT protocolError(err);
                 // The stream is unrecoverable once framing is lost.
                 buffer_.clear();
+                if (device_) {
+                    if (!closing_) deviceClosed(QStringLiteral("protocol error: ") + err);
+                    return;
+                }
                 socket_.abort();
             }
             return;
@@ -150,7 +185,8 @@ void DapClient::handleMessage(const QJsonObject &msg) {
                                 {"success", false},
                                 {"message", "not supported by anydebugqt"}};
         Q_EMIT traffic(true, QJsonDocument(reply).toJson(QJsonDocument::Compact));
-        socket_.write(frame(reply));
+        if (device_) device_->write(frame(reply));
+        else socket_.write(frame(reply));
     }
 }
 

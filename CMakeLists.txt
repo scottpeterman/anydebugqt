@@ -117,6 +117,8 @@ add_library(anydebug_lib STATIC
     src/fsutil.h
     src/appearance.cpp
     src/appearance.h
+    src/appsettings.cpp
+    src/appsettings.h
     src/terminaltab.cpp
     src/terminaltab.h
 )
@@ -185,6 +187,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_mainwindow.cpp
         tests/test_project.cpp
         tests/test_panel.cpp
+        tests/test_settings.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

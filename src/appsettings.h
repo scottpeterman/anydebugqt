@@ -1,0 +1,78 @@
+// src/appsettings.h
+//
+// App-wide settings in ~/.anydebug/settings.json: for now the three fonts,
+// for the app's own widgets, the editor, and the terminals and console.
+//
+//   {
+//     "fonts": {
+//       "ui":       { "family": "", "size": 0 },
+//       "editor":   { "family": "", "size": 0 },
+//       "terminal": { "family": "", "size": 0 }
+//     }
+//   }
+//
+// An empty family or a size of 0 means the system's choice: the platform's
+// UI font for "ui", its fixed-width font for the other two. Sizes are in
+// points and may be fractional.
+//
+// There is no settings dialog yet, so the file is the interface: it is
+// written with the defaults the first time, View > Open Settings File opens
+// it in a tab, and the window applies a saved change at once. A file that
+// does not parse is reported and left alone, never overwritten, and the
+// settings in force stay in force. Machine-local state (window layout,
+// recents) stays in QSettings; this file is for what a person edits.
+//
+// ANYDEBUG_SETTINGS overrides the path, which is how the tests keep away
+// from the real one.
+#pragma once
+
+#include <QFileSystemWatcher>
+#include <QFont>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+
+class AppSettings : public QObject {
+    Q_OBJECT
+
+public:
+    struct FontSpec {
+        QString family;  // empty: the system's
+        double size = 0; // points; 0: the system's
+    };
+
+    explicit AppSettings(QObject *parent = nullptr);
+
+    static QString defaultPath();
+    QString path() const { return path_; }
+
+    // Reads the file, writing the defaults first if there is none. False
+    // with *error set when it cannot be read or does not parse; the values
+    // loaded before are then kept.
+    bool load(QString *error = nullptr);
+
+    FontSpec uiFontSpec() const { return ui_; }
+    FontSpec editorFontSpec() const { return editor_; }
+    FontSpec terminalFontSpec() const { return terminal_; }
+
+    // The spec applied to a base font: `base` with the family and size
+    // replaced where the spec gives them.
+    static QFont resolve(const FontSpec &spec, const QFont &base);
+
+Q_SIGNALS:
+    // After a change on disk was loaded.
+    void changed();
+    // A change on disk could not be loaded; the old values stay.
+    void loadFailed(const QString &error);
+
+private:
+    void watch();
+    void onFileEvent();
+
+    QString path_;
+    FontSpec ui_;
+    FontSpec editor_;
+    FontSpec terminal_;
+    QFileSystemWatcher watcher_;
+    QTimer debounce_;
+};

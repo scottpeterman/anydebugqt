@@ -1,0 +1,140 @@
+// src/appsettings.cpp
+#include "appsettings.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+
+namespace {
+
+QJsonObject specJson(const AppSettings::FontSpec &s) {
+    return QJsonObject{{"family", s.family}, {"size", s.size}};
+}
+
+bool readSpec(const QJsonObject &fonts, const char *key, AppSettings::FontSpec *out,
+              QString *error) {
+    const QJsonValue v = fonts.value(QLatin1String(key));
+    if (v.isUndefined() || v.isNull()) {
+        *out = AppSettings::FontSpec{};  // left out: the system's
+        return true;
+    }
+    if (!v.isObject()) {
+        *error = QStringLiteral("fonts.%1 is not an object").arg(QLatin1String(key));
+        return false;
+    }
+    const QJsonObject o = v.toObject();
+    const QJsonValue fam = o.value("family");
+    const QJsonValue size = o.value("size");
+    if (!fam.isUndefined() && !fam.isNull() && !fam.isString()) {
+        *error = QStringLiteral("fonts.%1.family is not a string").arg(QLatin1String(key));
+        return false;
+    }
+    if (!size.isUndefined() && !size.isNull() && (!size.isDouble() || size.toDouble() < 0)) {
+        *error = QStringLiteral("fonts.%1.size is not a number of points (0 for the default)")
+                     .arg(QLatin1String(key));
+        return false;
+    }
+    out->family = fam.toString().trimmed();
+    out->size = size.toDouble(0);
+    return true;
+}
+
+}  // namespace
+
+AppSettings::AppSettings(QObject *parent) : QObject(parent) {
+    const QString env = qEnvironmentVariable("ANYDEBUG_SETTINGS");
+    path_ = env.isEmpty() ? defaultPath() : QFileInfo(env).absoluteFilePath();
+    // Editors save in bursts (truncate then write, or write a temporary file
+    // and rename it over), so one change can arrive as several events.
+    debounce_.setSingleShot(true);
+    debounce_.setInterval(200);
+    connect(&debounce_, &QTimer::timeout, this, &AppSettings::onFileEvent);
+    connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this] { debounce_.start(); });
+    connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { debounce_.start(); });
+}
+
+QString AppSettings::defaultPath() {
+    return QDir::homePath() + QStringLiteral("/.anydebug/settings.json");
+}
+
+bool AppSettings::load(QString *error) {
+    QString err;
+    const QFileInfo fi(path_);
+    if (!fi.exists()) {
+        // The defaults, written out so there is something to edit.
+        QDir().mkpath(fi.absolutePath());
+        const QJsonObject root{{"fonts", QJsonObject{{"ui", specJson({})},
+                                                     {"editor", specJson({})},
+                                                     {"terminal", specJson({})}}}};
+        QSaveFile f(path_);
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+            f.commit();
+        }
+        ui_ = editor_ = terminal_ = FontSpec{};
+        watch();
+        return true;
+    }
+    watch();
+    QFile f(path_);
+    if (!f.open(QIODevice::ReadOnly)) {
+        err = QStringLiteral("cannot read %1: %2").arg(QDir::toNativeSeparators(path_), f.errorString());
+        if (error) *error = err;
+        return false;
+    }
+    QJsonParseError pe{};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+        err = pe.error != QJsonParseError::NoError
+                  ? QStringLiteral("%1 does not parse: %2 at offset %3")
+                        .arg(QDir::toNativeSeparators(path_), pe.errorString())
+                        .arg(pe.offset)
+                  : QStringLiteral("%1 is not a JSON object").arg(QDir::toNativeSeparators(path_));
+        if (error) *error = err;
+        return false;
+    }
+    const QJsonObject fonts = doc.object().value("fonts").toObject();
+    FontSpec ui, editor, terminal;
+    if (!readSpec(fonts, "ui", &ui, &err) || !readSpec(fonts, "editor", &editor, &err) ||
+        !readSpec(fonts, "terminal", &terminal, &err)) {
+        if (error) *error = QDir::toNativeSeparators(path_) + ": " + err;
+        return false;
+    }
+    ui_ = ui;
+    editor_ = editor;
+    terminal_ = terminal;
+    return true;
+}
+
+QFont AppSettings::resolve(const FontSpec &spec, const QFont &base) {
+    QFont f = base;
+    if (!spec.family.isEmpty()) f.setFamily(spec.family);
+    if (spec.size > 0) f.setPointSizeF(spec.size);
+    return f;
+}
+
+void AppSettings::watch() {
+    // The folder as well as the file: an editor that saves by renaming a new
+    // file over the old one leaves the file watch on a file that is gone.
+    const QString dir = QFileInfo(path_).absolutePath();
+    if (!watcher_.directories().contains(dir)) watcher_.addPath(dir);
+    if (QFileInfo::exists(path_) && !watcher_.files().contains(path_)) watcher_.addPath(path_);
+}
+
+void AppSettings::onFileEvent() {
+    if (!QFileInfo::exists(path_)) return;  // mid-rename, or deleted: keep what we have
+    const FontSpec ui = ui_, editor = editor_, terminal = terminal_;
+    QString err;
+    if (!load(&err)) {
+        Q_EMIT loadFailed(err);
+        return;
+    }
+    const auto same = [](const FontSpec &a, const FontSpec &b) {
+        return a.family == b.family && a.size == b.size;
+    };
+    if (same(ui, ui_) && same(editor, editor_) && same(terminal, terminal_)) return;
+    Q_EMIT changed();
+}

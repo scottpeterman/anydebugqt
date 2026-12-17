@@ -136,11 +136,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             appendConsole(tr("[anydebugqt] language server: %1\n").arg(lang_.client()->lastError()),
                           true);
     });
-    connect(&lang_, &LanguageService::diagnosticsChanged, this, [this](const QString &path) {
+    diagTimer_.setSingleShot(true);
+    diagTimer_.setInterval(900);
+    connect(&diagTimer_, &QTimer::timeout, this, [this] {
         refreshProblems();
-        if (EditorWidget *ed = editorForPath(path)) showDiagnosticBands(ed);
+        for (EditorWidget *ed : std::as_const(editors_)) showDiagnosticBands(ed);
         updateLanguageStatus();
     });
+    connect(&lang_, &LanguageService::diagnosticsChanged, this, [this] { diagTimer_.start(); });
     if (!grammar_) statusBar()->showMessage(tr("No grammar corpus found: no syntax colouring"));
 
     connect(&session_, &DebugSession::stateChanged, this, &MainWindow::onStateChanged);
@@ -282,6 +285,11 @@ void MainWindow::buildActions() {
     refsAct_->setObjectName("findReferences");
     // Shift+F12 as VS Code, Option+F7 as PyCharm's Find Usages.
     refsAct_->setShortcuts({QKeySequence(Qt::SHIFT | Qt::Key_F12), QKeySequence(Qt::ALT | Qt::Key_F7)});
+    QAction *docAct = nav->addAction(tr("Quick &Documentation"), this, [this] {
+        if (EditorWidget *ed = currentEditor()) assist_->showDocumentation(ed, ed->cursor());
+    });
+    docAct->setObjectName("quickDocumentation");
+    docAct->setShortcut(QKeySequence(Qt::Key_F1));  // PyCharm's, on a Mac
     backAct_ = nav->addAction(tr("&Back"), this, [this] { navigateBack(); });
     backAct_->setObjectName("navigateBack");
     // Cmd+[ on a Mac, Alt+Left elsewhere.
@@ -712,6 +720,10 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     tabs_->setTabToolTip(idx, key);
     tabs_->setCurrentIndex(idx);
 
+    // Typing pushes back diagnostics that are waiting to be shown.
+    connect(ed, &EditorWidget::textChanged, this, [this] {
+        if (diagTimer_.isActive()) diagTimer_.start();
+    });
     connect(ed, &EditorWidget::markerLaneClicked, this,
             [this, ed](int row, Qt::KeyboardModifiers) { toggleBreakpoint(ed, row); });
     connect(ed, &EditorWidget::lineMarkersChanged, this, [this, ed] { onMarkersChanged(ed); });

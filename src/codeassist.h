@@ -69,6 +69,28 @@ public:
     // Shows the hover for a viewport point, as a ToolTip event does.
     void hoverAt(acedqt::EditorWidget *ed, const QPoint &viewportPos, const QPoint &globalPos);
 
+    // A language server's hover text, taken apart. jedi-language-server
+    // sends plain text: the signature, a "---" line, the docstring, then
+    // "Full name: ...". Docstrings are wrapped by hand at about 72 columns;
+    // `paragraphs` has those lines joined back together, except where a line
+    // starts something of its own (":param", "- ", "* ", ">>>", "1.").
+    struct HoverDoc {
+        QString signature;
+        QStringList paragraphs;
+        QString fullName;
+    };
+    static HoverDoc parseHover(const QString &text, bool markdown);
+    // brief: the signature and the first paragraph, with a pointer to F1
+    // when there is more. Otherwise everything.
+    static QString hoverHtml(const HoverDoc &d, bool brief);
+    static QString hoverPlain(const HoverDoc &d, bool brief);
+
+    // Navigate > Quick Documentation (F1): the whole docstring of the name at
+    // `at`, in a window of its own.
+    void showDocumentation(acedqt::EditorWidget *ed, aced::Position at);
+    // The last documentation window opened, for tests.
+    QWidget *lastDocWindow() const { return docWindow_; }
+
     // Python identifier bytes before `column` of `line`: the name the caret is
     // at the end of. Returned as the column it starts at.
     static int identifierStart(const std::string &line, int column);
@@ -111,4 +133,5 @@ private:
     int autoChars_ = 2;
     QTimer autoTimer_;
     QString lastHover_;
+    QPointer<QWidget> docWindow_;
 };

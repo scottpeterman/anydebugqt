@@ -5,6 +5,8 @@
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QRegularExpression>
+#include <QStatusBar>
 #include <QLabel>
 #include <QScrollBar>
 #include <QTextDocument>
@@ -16,6 +18,7 @@
 #include "acedqt/editorwidget.h"
 #include "debugsession.h"
 #include "mainwindow.h"
+#include "valueviewer.h"
 
 using acedqt::EditorWidget;
 
@@ -100,6 +103,9 @@ void CodeAssist::hidePopups() {
     autoTimer_.stop();
     ++completionGen_;
     ++signatureGen_;
+    ++hoverGen_;
+    if (!lastHover_.isEmpty()) QToolTip::hideText();
+    lastHover_.clear();
 }
 
 void CodeAssist::ensureWidgets(EditorWidget *ed) {
@@ -141,6 +147,123 @@ void CodeAssist::ensureWidgets(EditorWidget *ed) {
     sig_->setBackgroundRole(QPalette::ToolTipBase);
     list_->setFont(ed->editorFont());
     sig_->setFont(ed->editorFont());
+}
+
+CodeAssist::HoverDoc CodeAssist::parseHover(const QString &text, bool markdown) {
+    HoverDoc d;
+    QStringList lines = text.split(QLatin1Char('\n'));
+    // The signature: everything before the first "---" line; all of it when
+    // there is none and the text looks like code, else nothing.
+    int sep = -1;
+    for (int i = 0; i < lines.size(); ++i)
+        if (lines[i].trimmed() == QLatin1String("---")) {
+            sep = i;
+            break;
+        }
+    QStringList sig = sep >= 0 ? lines.mid(0, sep) : QStringList();
+    QStringList body = sep >= 0 ? lines.mid(sep + 1) : lines;
+    if (markdown) {
+        sig.erase(std::remove_if(sig.begin(), sig.end(),
+                                 [](const QString &l) { return l.trimmed().startsWith("```"); }),
+                  sig.end());
+    }
+    d.signature = sig.join(QLatin1Char('\n')).trimmed();
+    // "Full name: x.y.z" at the end.
+    while (!body.isEmpty() && body.last().trimmed().isEmpty()) body.removeLast();
+    if (!body.isEmpty()) {
+        QString last = body.last().trimmed();
+        last.remove(QLatin1String("**"));
+        if (last.startsWith(QLatin1String("Full name:"))) {
+            d.fullName = last.mid(10).trimmed();
+            body.removeLast();
+        }
+    }
+    // Paragraphs, with hand-wrapped lines joined back up.
+    const auto startsOwnLine = [](const QString &t) {
+        static const QRegularExpression numbered(QStringLiteral("^\\d+[.)]\\s"));
+        return t.startsWith(':') || t.startsWith(QLatin1String("- ")) ||
+               t.startsWith(QLatin1String("* ")) || t.startsWith(QLatin1String(">>>")) ||
+               numbered.match(t).hasMatch();
+    };
+    QStringList para;
+    const auto flush = [&] {
+        if (!para.isEmpty()) d.paragraphs << para.join(QLatin1Char('\n'));
+        para.clear();
+    };
+    for (const QString &raw : std::as_const(body)) {
+        const QString t = raw.trimmed();
+        if (t.isEmpty()) {
+            flush();
+            continue;
+        }
+        if (para.isEmpty() || startsOwnLine(t)) para << t;
+        else para.last() += QLatin1Char(' ') + t;
+    }
+    flush();
+    return d;
+}
+
+namespace {
+
+// ``code`` (reST) and `code` to <code>, the rest escaped.
+QString inlineHtml(const QString &s) {
+    QString out = s.toHtmlEscaped();
+    static const QRegularExpression rst(QStringLiteral("``([^`]+)``"));
+    out.replace(rst, QStringLiteral("<code>\\1</code>"));
+    static const QRegularExpression md(QStringLiteral("`([^`]+)`"));
+    out.replace(md, QStringLiteral("<code>\\1</code>"));
+    return out;
+}
+
+}  // namespace
+
+QString CodeAssist::hoverHtml(const HoverDoc &d, bool brief) {
+    QString html;
+    if (!d.signature.isEmpty())
+        html += QStringLiteral("<p style='font-family:monospace; white-space:pre-wrap'>%1</p>")
+                    .arg(d.signature.toHtmlEscaped());
+    const QStringList paras = brief ? d.paragraphs.mid(0, 1) : d.paragraphs;
+    for (const QString &p : paras)
+        html += QStringLiteral("<p>%1</p>").arg(inlineHtml(p).replace('\n', QStringLiteral("<br>")));
+    if (brief && d.paragraphs.size() > 1)
+        html += QStringLiteral("<p><i>%1</i></p>")
+                    .arg(QCoreApplication::translate("CodeAssist", "F1: full documentation"));
+    if (!brief && !d.fullName.isEmpty())
+        html += QStringLiteral("<p><i>%1</i></p>").arg(d.fullName.toHtmlEscaped());
+    return html;
+}
+
+QString CodeAssist::hoverPlain(const HoverDoc &d, bool brief) {
+    QStringList parts;
+    if (!d.signature.isEmpty()) parts << d.signature;
+    parts << (brief ? d.paragraphs.mid(0, 1) : d.paragraphs);
+    if (brief && d.paragraphs.size() > 1)
+        parts << QCoreApplication::translate("CodeAssist", "F1: full documentation");
+    if (!brief && !d.fullName.isEmpty())
+        parts << QCoreApplication::translate("CodeAssist", "Full name: %1").arg(d.fullName);
+    return parts.join(QStringLiteral("\n\n"));
+}
+
+void CodeAssist::showDocumentation(EditorWidget *ed, aced::Position at) {
+    if (!ed || !lang_->isReady()) return;
+    const std::string &line = ed->document()->line(std::clamp(at.row, 0, ed->document()->lineCount() - 1));
+    QString name = MainWindow::expressionAt(line, at.column);
+    QPointer<EditorWidget> guard(ed);
+    lang_->hover(ed, at, [this, guard, name](const QString &text, bool markdown) {
+        if (!guard) return;
+        if (text.trimmed().isEmpty()) {
+            if (auto *mw = qobject_cast<MainWindow *>(guard->window()))
+                mw->statusBar()->showMessage(tr("No documentation for %1").arg(name), 4000);
+            return;
+        }
+        const HoverDoc d = parseHover(text, markdown);
+        auto *v = new ValueViewer(name.isEmpty() ? tr("documentation") : name, guard->window());
+        v->setWindowTitle(tr("Documentation: %1").arg(name));
+        v->setFont(QApplication::font());
+        v->setValue(hoverPlain(d, false));
+        v->show();
+        docWindow_ = v;
+    });
 }
 
 int CodeAssist::identifierStart(const std::string &line, int column) {
@@ -459,12 +582,11 @@ void CodeAssist::hoverAt(EditorWidget *ed, const QPoint &viewportPos, const QPoi
                 finish(QString(), QString());
                 return;
             }
-            QString t = text;
-            if (t.size() > 4000) t = t.left(4000) + QStringLiteral("\n\n...");
-            QTextDocument doc;
-            if (markdown) doc.setMarkdown(t);
-            else doc.setPlainText(t);
-            finish(doc.toHtml(), doc.toPlainText());
+            // Brief: the signature and the docstring's first paragraph. A
+            // whole docstring (netmiko's send_command) fills the screen; F1
+            // opens all of it in a window.
+            const HoverDoc d = parseHover(text, markdown);
+            finish(hoverHtml(d, true), hoverPlain(d, true));
         });
     };
     // Paused: the live value first, the documentation if it will not evaluate
@@ -494,5 +616,14 @@ void CodeAssist::hoverAt(EditorWidget *ed, const QPoint &viewportPos, const QPoi
 void CodeAssist::showHover(EditorWidget *ed, const QPoint &globalPos, const QString &html,
                            const QString &plain) {
     lastHover_ = plain;
-    QToolTip::showText(globalPos, html, ed->viewport());
+    // QToolTip picks a narrow width for rich text, which breaks a signature
+    // or a value every few words. Set one: the longest line, up to about 90
+    // characters, then wrap.
+    int longest = 0;
+    for (const QString &l : plain.split(QLatin1Char('\n'))) longest = std::max(longest, int(l.size()));
+    const QFontMetrics fm(QToolTip::font());
+    const int width = std::min(longest, 90) * fm.horizontalAdvance(QLatin1Char('n')) + 16;
+    QToolTip::showText(globalPos,
+                       QStringLiteral("<table width=%1><tr><td>%2</td></tr></table>").arg(width).arg(html),
+                       ed->viewport());
 }

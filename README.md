@@ -1,8 +1,8 @@
 # anydebugqt
 
-A Qt front end for debugging Python: breakpoints, stepping, variables, watches and a REPL, in a native C++/Qt window.
+A Python debugger and small IDE in a native C++/Qt window: breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
 
-It is the client half of the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [debugpy](https://github.com/microsoft/debugpy), the same debugger VS Code uses, does the actual debugging. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), so you get its 198-language highlighting, folding and large-file handling.
+[debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
 
 ![anydebugqt in light mode, paused at a breakpoint inside summarise(), with a project open](screenshots/anydebugqt-light.png)
 
@@ -10,22 +10,66 @@ It is the client half of the [Debug Adapter Protocol](https://microsoft.github.i
 
 Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, and the call stack. View → Appearance switches between the two.
 
-Status: proof of concept. It is usable for debugging single scripts and small projects.
+Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built and tested on Linux and macOS.
+
+## A tour
+
+**Evaluate Expression and View Value.** Option+F8 evaluates in the paused frame and the result expands like Variables; right-click an item to re-centre on it. View Value shows a whole value, pretty-printed and wrapped, where Variables cuts it short.
+
+![The Evaluate Expression dialog on the report dict, and View Value on INTERFACES](screenshots/anydebugqt-evaluate.png)
+
+**Hover.** While paused, hovering a name shows its live value. Otherwise it shows the signature and first paragraph of its documentation; F1 opens all of it.
+
+![Hovering report while paused shows its value](screenshots/anydebugqt-hover-value.png)
+
+![Hovering append shows its signature and documentation](screenshots/anydebugqt-hover.png)
+
+**Completion.** After `.`, after two letters of a name, or on Ctrl+Space, from the project's own interpreter: a netmiko `conn.` lists netmiko's methods.
+
+![Completion after report. listing dict methods](screenshots/anydebugqt-completion.png)
+
+**Find References and the bottom panel.** Every use of a name, by file, in a References tab next to the Console, Problems and terminal tabs.
+
+![Find References on classify](screenshots/anydebugqt-references.png)
+
+**Terminals.** Local shells in the bottom panel, opened in the project root with its venv activated. Run in Terminal runs the script in one, so `input()` and `getpass` work.
+
+![A terminal tab in the project root](screenshots/anydebugqt-terminal.png)
 
 ## What it does
 
-- **Projects:** File → Open Folder makes a folder the project, as in VS Code and PyCharm. The Project tree on the left shows its files, folders first, and follows the active tab. Double-click opens a file. Right-click offers Debug 'x.py', New File, New Folder, Rename, Delete (to the trash), Copy Path and Reveal in Finder / Explorer. Runs use the project root as their working directory. Settings live in `.anydebugqt/` in the project (see below).
-- **Light and dark:** View → Appearance → System, Light or Dark, saved between runs. System keeps the native style and follows the desktop as it changes; Light and Dark switch to Qt's Fusion style so the whole window honours the choice. The editor follows too: Dayfold when light, Tomorrow Night when dark.
-- **Recent:** File → Open Recent lists the last ten projects and files. The last project is reopened at launch unless File → Reopen Last Project at Startup is off, or you closed it with File → Close Project.
+### Debugging
+
 - **Breakpoints:** click the lane left of the line numbers, or press F9. They stay on their code while you edit. A breakpoint debugpy could not bind shows as a hollow ring. If debugpy moves a breakpoint (one on a blank line goes to the nearest statement), the dot moves with it.
 - **Stepping:** Start/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). The arrow marks where execution is, and a band marks the frame you are looking at.
 - **Call Stack:** click a frame to see its source line, variables and watches. The arrow stays on the line that is actually executing.
 - **Variables:** Locals and Globals, expanded lazily, so a large dict costs nothing until you open it.
 - **Watch:** type an expression and press Enter. Watches are evaluated in the selected frame each time execution pauses, and saved between runs (per project when one is open). Double-click one to edit it; press Delete to remove it.
-- **Bottom panel:** tabs along the bottom of the window. **Console** has the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
-- **Evaluate Expression:** Debug → Evaluate Expression (Option+F8 on a Mac, Alt+F8 elsewhere) while paused, as in PyCharm. The field starts with the editor's selection, or the dotted name under the caret (`self.conn.host`). Enter evaluates in the selected frame; statements run too. The result expands like Variables. Up and Down step through the history, which is kept between sessions. Add to Watches (Cmd+Shift+Enter on a Mac, Ctrl+Shift+Enter elsewhere) puts the expression in Watch. The dialog stays open while you step.
-- **Right-click a variable** (in Variables, Watch, or the Evaluate dialog's result): Evaluate Expression opens the dialog already evaluated on it, and from inside the dialog Evaluate Here re-centres it on that item. View Value opens the whole value in its own window, wrapped and scrollable: a str as text with its line breaks (or as its repr), anything else pretty-printed to the window's width (or as its repr). Also Copy Value, Copy Name and Add to Watches.
-- **Language server:** jedi-language-server runs under the project's interpreter, so it knows the venv's packages. Install it there with `pip install jedi-language-server`; without it the editor works as before and the status bar says the server is off (the Console says why). Navigate → Go to Definition (F12, Cmd+B, or Cmd+click) opens the target, into the standard library and `site-packages` too; Navigate → Back (Cmd+[ on a Mac, Alt+Left elsewhere) returns. Find References (Shift+F12 or Option+F7) lists every use by file in a References tab. Syntax errors are listed in the Problems tab and their rows are tinted, with the message on hover. Completion opens after `.` or two letters of a name, or on Ctrl+Space (the Control key on a Mac too); Up/Down choose, Enter or Tab insert, Esc closes, and Cmd+Z takes an insertion back in one step. After `(` or `,` the call's signature shows above the line with the current parameter in bold. Hovering a name shows its live value while paused, and its documentation otherwise.
+- **Evaluate Expression:** Debug → Evaluate Expression (Option+F8 on a Mac, Alt+F8 elsewhere) while paused. The field starts with the editor's selection, or the dotted name under the caret (`self.conn.host`). Enter evaluates in the selected frame; statements run too. Up and Down step through the history, which is kept between sessions. Add to Watches (Cmd+Shift+Enter on a Mac, Ctrl+Shift+Enter elsewhere) puts the expression in Watch. The dialog stays open while you step.
+- **Right-click a variable** (in Variables, Watch, or the Evaluate dialog's result): Evaluate Expression opens the dialog already evaluated on it, and from inside the dialog Evaluate Here re-centres it on that item. View Value opens the whole value in its own window: a str as text with its line breaks (or as its repr), anything else pretty-printed to the window's width (or as its repr). Also Copy Value, Copy Name and Add to Watches.
+- **Hover values:** while paused, hovering a name shows its value.
+- **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
+- **Run in Terminal:** Debug → Run in Terminal (also on the toolbar) runs the script in its own terminal tab, so `input()`, `getpass` and curses work. The tab is named after the script and reused by the next run. With it off, the script's output comes to the Console and its stdin is closed.
+- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP (and language server) message in a Debugger Log tab. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
+
+### Code intelligence
+
+jedi-language-server runs under the project's interpreter. Install it there with `pip install jedi-language-server`. Without it the editor and debugger work as before, the status bar says "Python LS: off", and the Console says why.
+
+- **Go to Definition:** F12, Cmd+B, or Cmd+click (Ctrl+click off the Mac). It reaches into the standard library and the venv's `site-packages`. Navigate → Back (Cmd+[ on a Mac, Alt+Left elsewhere) returns.
+- **Find References:** Shift+F12 or Option+F7: every use, by file, with each line's text, in a References tab. Double-click jumps.
+- **Completion:** opens after `.` or two letters of a name, or on Ctrl+Space (the Control key on a Mac too; Cmd+Space is Spotlight). Up/Down choose, Enter or Tab insert, Esc closes, and Cmd+Z takes an insertion back in one step.
+- **Signature help:** after `(` or `,`, the call's signature above the line, the current parameter in bold.
+- **Documentation:** hovering a name shows its signature and the first paragraph of its docstring. Navigate → Quick Documentation (F1) opens the whole docstring in a window, its hand-wrapped lines joined back into paragraphs.
+- **Problems:** syntax errors are listed in the Problems tab, their rows are tinted, and the message shows on hover. They appear once typing pauses, so a line is not flagged in the middle of typing `conn.`.
+- Navigate → Restart Language Server restarts it by hand; it also restarts when the Python box changes.
+
+### Workspace
+
+- **Projects:** File → Open Folder makes a folder the project, as in VS Code and PyCharm. The Project tree on the left shows its files, folders first, and follows the active tab. Double-click opens a file. Right-click offers Debug 'x.py', New File, New Folder, Rename, Delete (to the trash), Copy Path and Reveal in Finder / Explorer. Runs use the project root as their working directory. Settings live in `.anydebugqt/` in the project (see below).
+- **Bottom panel:** tabs along the bottom of the window. **Console** has the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
+- **Light and dark:** View → Appearance → System, Light or Dark, saved between runs. System keeps the native style and follows the desktop as it changes; Light and Dark switch to Qt's Fusion style so the whole window honours the choice. The editor and the terminals follow too.
+- **Recent:** File → Open Recent lists the last ten projects and files. The last project is reopened at launch unless File → Reopen Last Project at Startup is off, or you closed it with File → Close Project.
 - **Fonts:** `~/.anydebug/settings.json` sets the font family and size for the app, the editor, and the terminals (the Console, Debugger Log and REPL line follow the terminal font). It is written with the defaults on first launch; View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
 
   ```json
@@ -39,14 +83,12 @@ Status: proof of concept. It is usable for debugging single scripts and small pr
   ```
 
   A file that doesn't parse is reported in the Console and left as it is; the fonts already in use stay.
-- **Run in Terminal:** Debug → Run in Terminal (also on the toolbar) runs the script in its own terminal tab, so `input()`, `getpass` and curses work. The tab is named after the script and reused by the next run.
-- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP message in a Debugger Log tab. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
-- **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
 
 ## Requirements
 
 - Qt 6.2 or later (Core, Gui, Widgets, Network) and CMake 3.21 or later
 - A Python interpreter with debugpy installed: `python3 -m pip install debugpy`
+- For the code intelligence, jedi-language-server in the same interpreter: `python3 -m pip install jedi-language-server`
 
 Set the interpreter in the **Python** box on the toolbar. It defaults to `python3` (`python` on Windows). A virtualenv's interpreter works, and debugpy has to be installed in that venv. In a project with a `.venv/` or `venv/` in its root, that venv's interpreter is the default instead, shown greyed in the box. A relative path in the box (`.venv/bin/python`) is taken from the project root.
 
@@ -71,7 +113,7 @@ cmake --build build -j
 ./build/anydebugqt path/to/project/
 ```
 
-The configure step fetches anyeditqt at a pinned commit, the merge of its line-marker PR, plus PCRE2 and nlohmann/json, which anyeditqt's core uses. To build against a local anyeditqt checkout instead:
+The configure step fetches anyeditqt and anytermqt at pinned commits, plus PCRE2, nlohmann/json and utf8proc, which their cores use. Both are used unmodified. To build against a local anyeditqt checkout instead:
 
 ```bash
 cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
@@ -99,14 +141,16 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 50 cases in one binary:
+There are 95 cases in one binary:
 
-- DAP framing tests.
-- Client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
-- Session tests and window tests against a real debugpy.
+- DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
+- Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
 - Project tests: `.anydebugqt/` round trips, the tree (ported from anyfileqt's folder-tree cases, plus files and exclusions), recent lists, and the window restoring a project and debugging from the tree.
+- The bottom panel: terminal tabs on real shells, venv activation, and Run in Terminal answering `input()`.
+- `settings.json`: defaults, fonts applied live, a broken file left alone.
+- The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
-The tests run offscreen. They need `python3` with debugpy on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has it. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
+The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
 
 ## How it is put together
 
@@ -121,23 +165,32 @@ src/fsutil.*         natural sort and Reveal in Finder, taken from anyfileqt
 src/appearance.*     View > Appearance: System, Light, Dark, taken from anyeditqt
 src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodified
 src/appsettings.*    ~/.anydebug/settings.json: app, editor and terminal fonts, reloaded on save
+src/evaluatedialog.* Debug > Evaluate Expression
+src/valueviewer.*    View Value, and the Quick Documentation window
+src/lspclient.*      LSP wire: jedi-language-server over stdio, JSON-RPC, initialize/shutdown
+src/languageservice.* the editors' side of LSP: document sync, definition, references, diagnostics
+src/codeassist.*     completion, signature help and hover
 ```
 
 The session runs `python -m debugpy.adapter` and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event. With Run in Terminal, debugpy instead sends a `runInTerminal` reverse request and the app starts debugpy's launcher in a terminal tab.
 
 debugpy differs from a plain reading of the DAP spec in one way, written up in `src/debugsession.h`: it answers `launch` (or `attach`) only after `configurationDone`, so the breakpoints have to be sent without waiting for that answer.
 
-The breakpoint, execution-arrow and line-band API it uses is part of anyeditqt's `EditorWidget`: `addLineMarker`, `markerLaneClicked`, `lineMarkersChanged` and `addRowHighlight`.
+The language server is jedi-language-server, started with the project's interpreter (`python -c "...cli()"`, since it has no `__main__`). It speaks LSP over stdin and stdout with the same Content-Length framing as DAP. UTF-8 positions are negotiated, so the editor's byte columns go over the wire unchanged, and every edit reaches it as an incremental change made straight from the editor's own change records.
+
+None of it needed changes to anyeditqt. The breakpoint, execution-arrow and line-band API is part of its `EditorWidget` (`addLineMarker`, `markerLaneClicked`, `lineMarkersChanged`, `addRowHighlight`), and the language features use what it already offers: a `Document` listener, `positionForPoint()`, the caret rectangle, and its undo manager.
 
 ## Not yet
 
 The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMAP.md`. The main gaps today:
 
-- **Interactive input in the Console:** with Run in Terminal off, the script's stdin is closed, so `input()` gets EOF. Turn Run in Terminal on for scripts that read input.
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.
 - **Multiple processes:** subprocesses are not debugged, and there is one session at a time.
-- **Platforms:** built and tested on Linux. The macOS packaging script has not been run on a Mac yet, and there is no Windows script. On Windows, path comparison between the editor and debugpy's frames is the likeliest thing to need work, because of drive-letter case.
+- **Run configurations:** one Python and one Args box for now; named configurations per project, `-m module` runs and `~` in arguments are Phase 7.
+- **Squiggles:** a problem tints its whole row; underlining the exact range needs an API in anyeditqt.
+- **More linting:** jedi reports syntax errors only. Undefined names and unused imports need a second server such as `ruff server`.
+- **Platforms:** built and tested on Linux and macOS. There is no Windows build script yet; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
 
 ## License
 

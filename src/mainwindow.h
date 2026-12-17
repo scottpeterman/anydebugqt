@@ -158,6 +158,8 @@ public:
     bool navigateBack();
     QTreeWidget *problemsView() const { return problems_; }
     QTreeWidget *referencesView() const { return refs_; }
+    // How long diagnostics wait for typing to pause, in ms. For tests.
+    void setDiagnosticsDelay(int ms) { diagTimer_.setInterval(ms); }
     CodeAssist *codeAssist() const { return assist_; }
 
     // View Value: the item's whole value in its own window, fetched with the
@@ -250,6 +252,10 @@ private:
     QTreeWidget *problems_ = nullptr;
     QTreeWidget *refs_ = nullptr;
     QHash<acedqt::EditorWidget *, QVector<int>> diagBands_;  // row highlight ids
+    // Diagnostics are shown once typing has paused, not as each keystroke
+    // makes the line a syntax error ("conn." mid-word). Restarted by edits
+    // while it runs.
+    QTimer diagTimer_;
     struct NavPoint {
         QString path;
         aced::Position at;

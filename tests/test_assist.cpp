@@ -209,3 +209,78 @@ TEST(assist_screenshot) {
     pump(300);
     p.w->grab().save(shot + "-signature.png");
 }
+
+TEST(hover_docstrings_are_reflowed_into_paragraphs) {
+    const QString text = QStringLiteral(
+        "def send_command(self, command_string: str, expect_string: str=None) -> str\n"
+        "---\n"
+        "Execute command_string on the SSH channel using a pattern-based mechanism. Generally\n"
+        "used for show commands. By default this method will keep waiting to receive data until the\n"
+        "network device prompt is detected.\n"
+        "\n"
+        ":param command_string: The command to be executed on the remote device.\n"
+        "\n"
+        ":param expect_string: Regular expression pattern to use for determining end of output.\n"
+        "    If left blank will default to being based on router prompt.\n"
+        "- one\n"
+        "- two\n"
+        "Full name: netmiko.base_connection.BaseConnection.send_command");
+    const CodeAssist::HoverDoc d = CodeAssist::parseHover(text, false);
+    CHECK(d.signature.startsWith("def send_command(self"));
+    CHECK(d.fullName == "netmiko.base_connection.BaseConnection.send_command");
+    CHECK_EQ(d.paragraphs.size(), 3);
+    CHECK(d.paragraphs.value(0) == "Execute command_string on the SSH channel using a pattern-based "
+                                   "mechanism. Generally used for show commands. By default this method "
+                                   "will keep waiting to receive data until the network device prompt is "
+                                   "detected.");
+    // The indented continuation joins its :param; list items keep their lines.
+    CHECK(d.paragraphs.value(2) == ":param expect_string: Regular expression pattern to use for "
+                                   "determining end of output. If left blank will default to being "
+                                   "based on router prompt.\n- one\n- two");
+    const QString brief = CodeAssist::hoverPlain(d, true);
+    CHECK(brief.contains("Execute command_string"));
+    CHECK(!brief.contains(":param"));
+    CHECK(brief.endsWith("F1: full documentation"));
+    CHECK(CodeAssist::hoverHtml(d, false).contains("netmiko.base_connection"));
+}
+
+TEST(hover_is_brief_and_f1_opens_the_whole_docstring) {
+    AssistProject p;
+    if (!p.ok) { CHECK(false); return; }
+    // Row 7: `    return json.dumps({"m": message})`; dumps at column 16.
+    const QPoint pt = pointAt(p.main, {7, 18});
+    p.ca->hoverAt(p.main, pt, p.main->viewport()->mapToGlobal(pt));
+    CHECK(waitFor([&] { return p.ca->lastHover().contains("Serialize"); }, 15000));
+    CHECK(p.ca->lastHover().contains("F1: full documentation"));
+    CHECK(!p.ca->lastHover().contains("skipkeys`` is true"));
+    // F1, with the caret on dumps.
+    p.main->setCursor({7, 18});
+    p.w->findChild<QAction *>("quickDocumentation")->trigger();
+    CHECK(waitFor([&] { return p.ca->lastDocWindow() != nullptr; }, 15000));
+    auto *v = qobject_cast<ValueViewer *>(p.ca->lastDocWindow());
+    CHECK(v && v->windowTitle().contains("dumps"));
+    // One paragraph, its hand-wrapped lines joined.
+    CHECK(v && v->text().contains("If ``skipkeys`` is true then ``dict`` keys that are not basic types "
+                                  "(``str``"));
+    CHECK(v && v->text().contains("Full name: json.dumps"));
+}
+
+TEST(diagnostics_wait_until_typing_pauses) {
+    AssistProject p;
+    if (!p.ok) { CHECK(false); return; }
+    p.w->setDiagnosticsDelay(700);
+    aced::Document *doc = p.main->document();
+    doc->insert({6, 4}, "print(\n    ");
+    // Keep typing elsewhere, every 200 ms, for 1.6 s: nothing shown yet.
+    QTreeWidget *problems = p.w->problemsView();
+    bool shownWhileTyping = false;
+    for (int i = 0; i < 8; ++i) {
+        doc->insert({0, 0}, "#");
+        Q_EMIT p.main->textChanged();
+        pump(200);
+        if (problems->topLevelItemCount()) shownWhileTyping = true;
+    }
+    CHECK(!shownWhileTyping);
+    CHECK(waitFor([&] { return !p.w->languageService()->diagnosticsFor(p.main).isEmpty(); }, 5000));
+    CHECK(waitFor([&] { return problems->topLevelItemCount() == 1; }, 5000));
+}

@@ -124,6 +124,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     if (!settingsOk)
         appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(settingsError), true);
 
+    assist_ = new CodeAssist(&lang_, &session_, [this] { return currentFrameId_; }, this);
     lspLabel_ = new QLabel(this);
     lspLabel_->setObjectName("languageServerStatus");
     statusBar()->addPermanentWidget(lspLabel_);
@@ -702,6 +703,7 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     // Cmd+click and diagnostic tooltips are read off the viewport.
     ed->viewport()->installEventFilter(this);
     lang_.addEditor(ed, key);
+    assist_->attach(ed);
     if (LanguageService::isPythonPath(key) && (lang_.state() == LspClient::State::Stopped))
         restartLanguageServer();
     showDiagnosticBands(ed);
@@ -759,6 +761,7 @@ void MainWindow::forceCloseEditor(EditorWidget *ed) {
     bpDirty_.remove(ed);
     editors_.remove(path);
     lang_.removeEditor(ed);
+    assist_->detach(ed);
     diagBands_.remove(ed);
     // Its breakpoints go with it, on the adapter too.
     session_.setBreakpoints(path, {});
@@ -1955,21 +1958,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
             goToDefinition(ed, ed->positionForPoint(me->position()));
         return true;
     }
-    case QEvent::ToolTip: {
-        // A diagnostic's message over its row.
-        auto *he = static_cast<QHelpEvent *>(event);
-        const aced::Position p = ed->positionForPoint(he->pos());
-        QStringList lines;
-        for (const auto &d : lang_.diagnostics(pathOf(ed)))
-            if (d.range.start.row <= p.row && p.row <= d.range.end.row && d.severity <= 2)
-                lines << (d.severity == 1 ? tr("Error: %1") : tr("Warning: %1")).arg(d.message);
-        if (lines.isEmpty()) {
-            QToolTip::hideText();
-            break;
-        }
-        QToolTip::showText(he->globalPos(), lines.join('\n'), ed->viewport());
-        return true;
-    }
+    // Tooltips (diagnostics, hover values and docs) are CodeAssist's.
     default:
         break;
     }

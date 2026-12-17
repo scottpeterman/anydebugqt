@@ -41,6 +41,20 @@ public:
         QString path;
         aced::Range range;
     };
+    struct CompletionItem {
+        QString label;
+        QString insertText;  // what goes in; the label when the server gives none
+        QString filterText;  // what typing is matched against
+        QString sortText;
+        QString detail;      // a signature or a type, shown dimmed
+        int kind = 0;        // LSP CompletionItemKind
+    };
+    struct Signature {
+        QString label;          // "send_command(command_string, expect_string=None, ...)"
+        QString documentation;  // plain text
+        int activeStart = -1;   // the active parameter, as QString indices into label
+        int activeEnd = -1;
+    };
     struct Diagnostic {
         aced::Range range;
         int severity = 1;  // 1 error, 2 warning, 3 information, 4 hint
@@ -77,7 +91,24 @@ public:
     void definition(acedqt::EditorWidget *ed, aced::Position at, Locations done);
     void references(acedqt::EditorWidget *ed, aced::Position at, Locations done);
 
+    // textDocument/hover: the text, and whether it is Markdown. Empty when
+    // the server has nothing to say there.
+    void hover(acedqt::EditorWidget *ed, aced::Position at,
+               std::function<void(const QString &text, bool markdown)> done);
+    // textDocument/completion at `at`. `trigger` is the character just typed
+    // when it is one the server lists as a trigger (".").
+    void completion(acedqt::EditorWidget *ed, aced::Position at, const QString &trigger,
+                    std::function<void(const QVector<CompletionItem> &, bool incomplete)> done);
+    // textDocument/signatureHelp: the active signature, or an empty label
+    // when the caret is not inside a call.
+    void signatureHelp(acedqt::EditorWidget *ed, aced::Position at,
+                       std::function<void(const Signature &)> done);
+
     QVector<Diagnostic> diagnostics(const QString &path) const { return diagnostics_.value(path); }
+    QVector<Diagnostic> diagnosticsFor(acedqt::EditorWidget *ed) const {
+        const auto it = docs_.constFind(ed);
+        return it == docs_.cend() ? QVector<Diagnostic>() : diagnostics_.value(it->path);
+    }
     // Every file that has any, for the Problems list.
     QStringList pathsWithDiagnostics() const;
 
@@ -107,6 +138,8 @@ private:
     void positionRequest(const QString &method, acedqt::EditorWidget *ed, aced::Position at,
                          const QJsonObject &extra, Locations done);
     QJsonObject textPosition(const Doc &d, aced::Position at) const;
+    // The open, synced document behind `ed`, or null. Flushes pending edits.
+    Doc *readyDoc(acedqt::EditorWidget *ed);
 
     LspClient client_;
     QHash<acedqt::EditorWidget *, Doc> docs_;

@@ -87,6 +87,14 @@ set(QTPYTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(QTPYTE_BUILD_APP OFF CACHE BOOL "" FORCE)
 set(QTPYTE_PYTE_DIR "${anytermqt_SOURCE_DIR}/pyte" CACHE PATH "" FORCE)
 add_subdirectory(${anytermqt_SOURCE_DIR}/qtpyte ${anytermqt_BINARY_DIR}/qtpyte)
+# qtpyte turns CMAKE_AUTOMOC on before it adds pyte, so pyte's utf8proc (a C
+# library) gets a generated C++ mocs_compilation.cpp. utf8proc sets
+# "-std=c99" as raw COMPILE_FLAGS, which then reach that C++ file too: GCC
+# warns, Apple clang refuses ("-std=c99 not allowed with C++"). It has no Qt
+# in it, so moc is switched off for it here rather than in anytermqt.
+if(TARGET utf8proc)
+    set_target_properties(utf8proc PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+endif()
 
 # --- the app ----------------------------------------------------------------
 

@@ -4,10 +4,12 @@
 // (ported from anyfileqt's navtree cases, plus files and exclusions), the
 // recent lists, and the window opening, restoring and debugging in a project.
 #include <QAction>
+#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -500,4 +502,56 @@ TEST(window_project_screenshot_when_asked) {
     CHECK(waitFor([&] { return w.projectTree()->isIdle(); }));
     pump(200);
     w.grab().save(shot + "-project.png");
+}
+
+TEST(window_python_and_args_survive_a_paused_run) {
+    QTemporaryDir t;
+    const QString r = rootOf(t);
+    QFile::copy(fixture("sample.py"), r + "/sample.py");
+    MainWindow w;
+    w.show();
+    CHECK(w.openProject(r));
+    w.pythonField()->setText(testPython());
+    EditorWidget *ed = w.openPath(r + "/sample.py");
+    if (!ed) { CHECK(false); return; }
+    ed->addLineMarker(10, LM::Breakpoint);
+    // Typed with the field focused, then F5 with the cursor still in it.
+    w.argsField()->setFocus(Qt::MouseFocusReason);
+    for (QChar c : QString("--host 10.0.0.1")) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(w.argsField(), &press);
+    }
+    action(&w, "start")->trigger();
+    CHECK(waitFor([&] { return w.session()->state() == DebugSession::State::Stopped; }, 30000));
+    // Paused: read-only, not disabled, and unchanged.
+    CHECK(w.argsField()->isEnabled());
+    CHECK(w.argsField()->isReadOnly());
+    CHECK_EQ(w.argsField()->text(), QString("--host 10.0.0.1"));
+
+    // Anything that does clear it during the run is undone when the run
+    // ends, and reported.
+    w.argsField()->setText(QString());
+    w.stopDebugging();
+    CHECK(waitFor([&] { return !w.session()->isActive(); }, 10000));
+    CHECK_EQ(w.argsField()->text(), QString("--host 10.0.0.1"));
+    CHECK(!w.argsField()->isReadOnly());
+    CHECK(w.consoleView()->toPlainText().contains("Args changed during the run"));
+    CHECK_EQ(w.project()->args, QString("--host 10.0.0.1"));
+}
+
+TEST(window_closes_cleanly_with_the_cursor_in_args) {
+    // ~QWidget moves focus after MainWindow's members are gone; the field's
+    // editingFinished must not reach saveSettings() then.
+    QTemporaryDir t;
+    const QString r = rootOf(t);
+    put(r + "/a.py");
+    auto *w = new MainWindow();
+    w->show();
+    CHECK(w->openProject(r));
+    w->openPath(r + "/a.py");
+    w->argsField()->setFocus(Qt::MouseFocusReason);
+    w->argsField()->setText("-v");
+    QApplication::setActiveWindow(w);
+    delete w;  // crashed before the fix
+    CHECK(true);
 }

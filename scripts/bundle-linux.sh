@@ -17,7 +17,7 @@
 #
 # TO BUILD on Ubuntu or Debian:
 #
-#   sudo apt install build-essential cmake git qt6-base-dev libgl-dev python3-venv
+#   sudo apt install build-essential cmake git qt6-base-dev qt6-wayland libgl-dev python3-venv
 #
 # WHAT IS NOT IN THE TREE: Python, debugpy and jedi-language-server. The app
 # runs them from the tools interpreter (tools.python in ~/.anydebug/settings.json)
@@ -84,7 +84,7 @@ for tool in cmake git g++ readelf ldd; do
 done
 if [[ ${#MISSING[@]} -gt 0 ]]; then
     die "missing: ${MISSING[*]}. On Ubuntu or Debian:
-     sudo apt install build-essential cmake git qt6-base-dev libgl-dev python3-venv"
+     sudo apt install build-essential cmake git qt6-base-dev qt6-wayland libgl-dev python3-venv"
 fi
 
 # --- which Qt ---------------------------------------------------------------
@@ -304,6 +304,16 @@ done
      looked in ${QT_LIBDIR}/qt6/plugins and ${QT_LIBDIR}/../plugins"
 say "plugins from ${QT_PLUGIN_SRC}"
 
+# THE WAYLAND GROUPS ARE NOT OPTIONAL on a current desktop. Ubuntu's default
+# session is Wayland, and the wayland platform plugin alone starts no window:
+# it needs a shell integration (xdg-shell) and a client buffer integration
+# (wayland-egl) from plugin groups of their own. Without them in the tree Qt
+# goes looking in the host's plugin directory, finds the host Qt's builds, and
+# refuses them ("Plugin uses incompatible Qt library"), and the app shows
+# nothing. They are only there if the build machine has qt6-wayland.
+PLUGIN_GROUPS="platforms platformthemes platforminputcontexts imageformats iconengines tls xcbglintegrations
+               wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client"
+
 # If a Qt prefix was asked for, the plugins must have come from inside it. This
 # is the assertion that the -DCMAKE_PREFIX_PATH above actually took effect,
 # rather than find_package having quietly preferred something else.
@@ -313,11 +323,14 @@ if [[ -n "${QTPREFIX}" && "${QT_PLUGIN_SRC}" != "$(cd "${QTPREFIX}" && pwd)"/* ]
      and try again."
 fi
 
-for group in platforms platformthemes imageformats tls xcbglintegrations; do
+for group in ${PLUGIN_GROUPS}; do
     [[ -d "${QT_PLUGIN_SRC}/${group}" ]] || continue
     mkdir -p "${STAGE}/plugins/${group}"
     cp -Lu "${QT_PLUGIN_SRC}/${group}"/*.so "${STAGE}/plugins/${group}/" 2>/dev/null || true
 done
+[[ -d "${STAGE}/plugins/wayland-shell-integration" ]] \
+    || say "WARNING: no wayland-shell-integration plugins (install qt6-wayland and rebuild);
+     on a Wayland session the launcher falls back to xcb (XWayland)"
 [[ -f "${STAGE}/plugins/platforms/libqxcb.so" ]] \
     || die "libqxcb.so did not get copied; the bundle would not start"
 # Shipped so the smoke test below can run headless on a build machine. It is
@@ -340,7 +353,7 @@ done
 # A distribution Qt has no RUNPATH on its plugins at all, so the same loop reads
 # from the system and works. The bug is invisible on a distro Qt and certain on
 # an installer one.
-for group in platforms platformthemes imageformats tls xcbglintegrations; do
+for group in ${PLUGIN_GROUPS}; do
     [[ -d "${QT_PLUGIN_SRC}/${group}" ]] || continue
     for plugin in "${QT_PLUGIN_SRC}/${group}"/*.so; do
         [[ -f "${plugin}" ]] || continue
@@ -380,12 +393,28 @@ DESKTOP
 
 # --- launcher --------------------------------------------------------------
 
+# qt.conf beside the binary REPLACES the plugin directory compiled into the
+# bundled libQt6Core. That one is the build machine's (/usr/lib/.../qt6/plugins
+# for a distribution Qt), and on a host with a different Qt it is full of
+# plugins built against that Qt: QT_PLUGIN_PATH only ADDS to the search, so
+# without this every one of them is opened, refused, and logged.
+cat > "${STAGE}/bin/qt.conf" <<'QTCONF'
+[Paths]
+Prefix = ..
+Plugins = plugins
+Libraries = lib
+QTCONF
+
 cat > "${STAGE}/bin/${TARGET}" <<LAUNCH
 #!/usr/bin/env bash
 # Resolves through symlinks, so this still works from a link in ~/bin.
 HERE="\$(cd "\$(dirname "\$(readlink -f "\${BASH_SOURCE[0]}")")" && pwd)"
 export LD_LIBRARY_PATH="\${HERE}/../lib\${LD_LIBRARY_PATH:+:\${LD_LIBRARY_PATH}}"
 export QT_PLUGIN_PATH="\${HERE}/../plugins"
+# Wayland where it works, X11 (XWayland on a Wayland desktop) where it does
+# not. A list, so Qt tries the next one instead of giving up. Left alone when
+# set: QT_QPA_PLATFORM=xcb or =wayland forces one.
+export QT_QPA_PLATFORM="\${QT_QPA_PLATFORM:-wayland;xcb}"
 exec "\${HERE}/${TARGET}.bin" "\$@"
 LAUNCH
 chmod +x "${STAGE}/bin/${TARGET}"
@@ -531,6 +560,20 @@ if [[ "${HOSTQT}" -ne 0 ]]; then
     die "${HOSTQT} Qt libraries still resolve outside the bundle"
 fi
 say "every Qt library resolves inside the bundle"
+
+# And every PLUGIN is looked for inside it. qt.conf is what stops Qt scanning
+# the plugin directory compiled into the bundled libQt6Core; on a host with a
+# different Qt that directory is where "Plugin uses incompatible Qt library"
+# came from, for every plugin in it.
+SCANNED="$(QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=offscreen timeout 30 "${STAGE}/bin/${TARGET}" --check 2>&1 \
+           | grep -oE '"/[^"]*/plugins[^"]*"' | tr -d '"' | sort -u || true)"
+STAGE_ABS="$(readlink -f "${STAGE}")"
+OUTSIDE="$(grep -v "^${STAGE_ABS}/" <<<"${SCANNED}" | grep -v '^$' || true)"
+if [[ -n "${OUTSIDE}" ]]; then
+    echo "${OUTSIDE}" | sed 's/^/    /' >&2
+    die "Qt looked for plugins outside the tree; bin/qt.conf is not taking effect"
+fi
+say "Qt looks for plugins only inside the tree"
 
 # --- archive ---------------------------------------------------------------
 

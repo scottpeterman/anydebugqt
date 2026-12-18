@@ -16,6 +16,11 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+
+#include "dapclient.h"
 #include "debugsession.h"
 #include "testutil.h"
 
@@ -306,4 +311,94 @@ TEST(a_script_that_runs_to_the_end_is_not_reported_as_killed) {
     CHECK(waitFor([&] { return rec.terminated; }, 30000));
     CHECK_EQ(killedCount, 0);
     CHECK_EQ(rec.exitCode, 0);
+}
+
+// Stop is: disconnect with terminateDebuggee, wait for the answer (or the
+// adapter's exit), close the stream, and kill only what outlives the timeout.
+// Nothing else goes to the adapter after the disconnect: a variables request
+// that followed it used to reach an adapter whose server was gone, and
+// debugpy printed a NoMoreMessages traceback into the Console.
+TEST(stop_sends_one_disconnect_and_nothing_after_it) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    QStringList after;
+    int disconnects = 0;
+    bool stopping = false;
+    QObject::connect(s.client(), &DapClient::traffic, [&](bool outgoing, const QByteArray &json) {
+        if (!outgoing) return;
+        const QJsonObject m = QJsonDocument::fromJson(json).object();
+        const QString cmd = m.value("command").toString();
+        if (cmd == "disconnect") ++disconnects;
+        else if (stopping) after << cmd;
+    });
+    const QString script = fixture("sample.py");
+    s.setBreakpoints(script, {11});
+    CHECK(s.start(script));
+    CHECK(rec.waitStop(1));
+    if (rec.frames.isEmpty()) { s.stop(); return; }
+    // What the window does on a stop: scopes, whose answer asks for the
+    // variables. Stop lands while that is in flight.
+    bool varsDone = false;
+    s.scopes(rec.frames[0].id, [&](QVector<DebugSession::Variable> scopes) {
+        s.variables(scopes.isEmpty() ? 0 : scopes.first().ref,
+                    [&](QVector<DebugSession::Variable>) { varsDone = true; });
+    });
+    stopping = true;
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+    CHECK_EQ(disconnects, 1);
+    CHECK_EQ(after.join(QLatin1Char(',')).toStdString(), std::string());
+    CHECK(waitFor([&] { return varsDone; }, 2000));  // answered, empty, not left hanging
+    CHECK(!rec.out.contains("Traceback"));
+    CHECK(!rec.out.contains("NoMoreMessages"));
+}
+
+TEST(the_session_knows_the_scripts_pid) {
+    DebugSession s;
+    s.setPython(testPython());
+    Recorder rec(s);
+    const QString script = fixture("sample.py");
+    s.setBreakpoints(script, {11});
+    CHECK(s.start(script));
+    CHECK(rec.waitStop(1));
+    if (rec.frames.isEmpty()) { s.stop(); return; }
+    const auto r = eval(s, "__import__('os').getpid()", rec.frames[0].id);
+    CHECK(r.ok);
+    CHECK(s.debuggeePid() > 0);
+    CHECK_EQ(r.result.toLongLong(), s.debuggeePid());
+    s.stop();
+    CHECK(waitFor([&] { return rec.terminated; }, 10000));
+}
+
+// The case that found the ordering: a PySide6 app with workers on QThread
+// (moveToThread and a run() override) and QThreadPool. Skipped where the
+// test interpreter has no PySide6.
+TEST(stop_ends_a_qt_app_with_worker_threads) {
+    QProcess probe;
+    probe.start(testPython(), {"-c", "import PySide6"});
+    if (!probe.waitForFinished(30000) || probe.exitCode() != 0) {
+        std::fprintf(stderr, "  (skipped: no PySide6 for %s)\n", qUtf8Printable(testPython()));
+        return;
+    }
+    qputenv("QT_QPA_PLATFORM", "offscreen");  // the debuggee's, inherited
+    for (bool paused : {false, true}) {
+        DebugSession s;
+        s.setPython(testPython());
+        Recorder rec(s);
+        const QString script = fixture("qt_threads.py");
+        if (paused) s.setBreakpoints(script, {11});
+        CHECK(s.start(script));
+        CHECK(waitFor([&] { return rec.out.contains("qt_threads up"); }, 30000));
+        if (paused) CHECK(rec.waitStop(1));
+        else pump(500);
+        const qint64 pid = s.debuggeePid();
+        CHECK(pid > 0);
+        s.stop();
+        CHECK(waitFor([&] { return rec.terminated; }, 10000));
+        // Gone, not orphaned: no process left with the script's pid.
+        CHECK(waitFor([&] { return !QFileInfo::exists(QStringLiteral("/proc/%1").arg(pid)); }, 3000)
+              || !QFileInfo::exists("/proc/self"));
+        CHECK(!rec.out.contains("Traceback"));
+    }
 }

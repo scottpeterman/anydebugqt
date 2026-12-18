@@ -305,6 +305,7 @@ private:
     QPlainTextEdit *debugLog_ = nullptr;
     QPointer<TerminalTab> runTab_;
     QString runScript_;  // the script of the current run, for its tab's name
+    bool runStopped_ = false;  // Stop ended the run in the terminal tab
     QSet<acedqt::EditorWidget *> libraryEditors_;
     QWidget *libraryBar_ = nullptr;
     QLabel *libraryBarText_ = nullptr;

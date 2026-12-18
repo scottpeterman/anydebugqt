@@ -1194,7 +1194,10 @@ void MainWindow::debugFile(const QString &path) {
     startOrContinue();
 }
 
-void MainWindow::stopDebugging() { session_.stop(); }
+void MainWindow::stopDebugging() {
+    if (session_.isActive()) runStopped_ = true;
+    session_.stop();
+}
 
 void MainWindow::onStateChanged(DebugSession::State s) {
     if (s == DebugSession::State::Idle && runFieldsSet_) {
@@ -1664,9 +1667,15 @@ bool MainWindow::launchInTerminal(const QStringList &args, const QString &cwd,
     panel_->setTabToolTip(idx, QDir::toNativeSeparators(cwd));
     panel_->setCurrentIndex(idx);
     if (!t->start(args.first(), args.mid(1), env, cwd, error)) return false;
+    runStopped_ = false;
     connect(t, &TerminalTab::finished, this, [this, t, name](int code) {
         const int i = panel_->indexOf(t);
-        if (i >= 0) panel_->setTabText(i, tr("%1 (exited %2)").arg(name).arg(code));
+        // After Stop, debugpy's launcher ends with the script's SIGKILL status
+        // (247 on Unix), which read like a crash.
+        if (i >= 0)
+            panel_->setTabText(i, runStopped_ && t == runTab_
+                                      ? tr("%1 (stopped)").arg(name)
+                                      : tr("%1 (exited %2)").arg(name).arg(code));
     });
     t->setFocus(Qt::OtherFocusReason);  // so input() can be answered at once
     return true;

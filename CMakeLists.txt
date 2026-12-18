@@ -220,7 +220,15 @@ if(ANYDEBUG_BUILD_TESTS)
     add_test(NAME anydebug COMMAND anydebug_tests)
     # Offscreen, and a real python with debugpy on PATH. ANYDEBUG_PYTHON
     # overrides which interpreter the session tests use.
+    # One ctest test for the whole suite, so this is the suite's limit. A
+    # Windows runner starts Python processes several times slower, and 300s
+    # cut the suite off part way through.
+    if(WIN32)
+        set(_anydebug_test_timeout 1200)
+    else()
+        set(_anydebug_test_timeout 300)
+    endif()
     set_tests_properties(anydebug PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 300)
+        TIMEOUT ${_anydebug_test_timeout})
 endif()

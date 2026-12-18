@@ -29,7 +29,11 @@ struct BareVenv {
         QProcess mk;
         mk.start(base, {"-m", "venv", "--without-pip", dir.path()});
         if (!mk.waitForFinished(60000) || mk.exitCode() != 0) return;
+#ifdef Q_OS_WIN
+        python = dir.filePath("Scripts/python.exe");
+#else
         python = dir.filePath("bin/python");
+#endif
         QProcess q;
         q.start(python, {"-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"});
         if (!q.waitForFinished(30000) || q.exitCode() != 0) return;

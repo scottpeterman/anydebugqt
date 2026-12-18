@@ -79,7 +79,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A test that pops a modal dialog waits forever on a runner. This turns a
     # hang into a failure instead of six hours.
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -138,7 +138,7 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=ON "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
           cmake --build build --parallel
-          ctest --test-dir build --verbose --timeout 600
+          ctest --test-dir build --verbose
 
       # --- Windows ----------------------------------------------------------
       # Developer Command Prompt environment: bundle-windows.bat needs
@@ -167,7 +167,7 @@ jobs:
           if errorlevel 1 exit /b 1
           cmake --build build --parallel
           if errorlevel 1 exit /b 1
-          ctest --test-dir build --verbose --timeout 600
+          ctest --test-dir build --verbose
 
       # --- package ----------------------------------------------------------
       # Run even when the tests failed, so one run reports both. The job still

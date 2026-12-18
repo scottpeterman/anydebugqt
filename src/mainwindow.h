@@ -41,6 +41,7 @@ class QMenu;
 class ProjectTree;
 class QLabel;
 class QPushButton;
+class FindBar;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -93,6 +94,11 @@ public:
     // Edit → Go to Line, without its dialog: "42" or "42:7", 1-based. False
     // for text that is not a line number.
     bool goToLine(acedqt::EditorWidget *ed, const QString &spec);
+    // The find / replace strip under the editor tabs (Edit → Find, Replace).
+    FindBar *findBar() const { return findBar_; }
+    // Edit → Find (false) or Replace (true): opens the bar on the tab in front,
+    // seeded from a one-line selection.
+    void showFind(bool withReplace);
     // Reload / Keep Mine on the bar, for a conflicted tab; Close / Keep for a
     // deleted one.
     void resolveDiskBar(acedqt::EditorWidget *ed, bool takeDisk);
@@ -408,6 +414,11 @@ private:
     QAction *commentAct_ = nullptr;
     QAction *duplicateAct_ = nullptr;
     QAction *goToLineAct_ = nullptr;
+    QAction *findAct_ = nullptr;
+    QAction *replaceAct_ = nullptr;
+    QAction *findNextAct_ = nullptr;
+    QAction *findPrevAct_ = nullptr;
+    FindBar *findBar_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;
     QAction *stepIntoLibAct_ = nullptr;

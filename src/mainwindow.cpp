@@ -49,6 +49,7 @@
 #include "aced/document.h"
 #include "aced/grammar.h"
 #include "editcommands.h"
+#include "findbar.h"
 #include "grammarpath.h"
 #include "projecttree.h"
 #include "recents.h"
@@ -153,6 +154,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     tabs_->setTabsClosable(true);
     tabs_->setMovable(true);
     centralLayout->addWidget(tabs_, 1);
+    // Under the text, as in anyeditqt (and Sublime, Qt Creator): one bar for
+    // every tab, following whichever is in front. A sibling of the tabs, not
+    // a toolbar, so it cannot be dragged off somewhere it makes no sense.
+    findBar_ = new FindBar(central);
+    findBar_->setObjectName("findBar");
+    findBar_->hide();
+    centralLayout->addWidget(findBar_);
+    connect(findBar_, &FindBar::statusChanged, this, [this](const QString &t) {
+        statusBar()->showMessage(t, t.isEmpty() ? 1 : 4000);
+    });
     setCentralWidget(central);
     connect(tabs_, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
@@ -160,6 +171,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         updateActions();
         updateLibraryBar();
         updateDiskBar();
+        if (findBar_) {
+            findBar_->setEditor(currentEditor());
+            if (findBar_->isVisible()) findBar_->refresh();
+        }
         // The tree follows the editor, as PyCharm's Always Select Opened File.
         if (project_ && !restoring_)
             if (EditorWidget *ed = currentEditor()) tree_->revealPath(pathOf(ed));
@@ -876,8 +891,13 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     tabs_->setCurrentIndex(idx);
 
     // Typing pushes back diagnostics that are waiting to be shown.
-    connect(ed, &EditorWidget::textChanged, this, [this] {
+    connect(ed, &EditorWidget::textChanged, this, [this, ed] {
         if (diagTimer_.isActive()) diagTimer_.start();
+        // The bar's matches are ranges into text that just changed.
+        // Scheduled, not immediate: a replace-all is one signal per match,
+        // and refresh() scans the whole file (anyeditqt hung on 1M lines).
+        if (findBar_ && findBar_->isVisible() && findBar_->editor() == ed)
+            findBar_->scheduleRefresh();
     });
     connect(ed, &EditorWidget::markerLaneClicked, this,
             [this, ed](int row, Qt::KeyboardModifiers) { toggleBreakpoint(ed, row); });
@@ -941,6 +961,7 @@ void MainWindow::forceCloseEditor(EditorWidget *ed) {
     const int index = tabs_->indexOf(ed);
     const QString path = pathOf(ed);
     bpDirty_.remove(ed);
+    if (findBar_ && findBar_->editor() == ed) findBar_->setEditor(nullptr);
     libraryEditors_.remove(ed);
     diskConflict_.remove(ed);
     diskDeleted_.remove(ed);
@@ -1752,6 +1773,51 @@ void MainWindow::buildEditMenu() {
               if (EditorWidget *ed = currentEditor()) editcmd::duplicate(ed);
           });
     edit->addSeparator();
+    // Find keys work with the focus in the editor tabs or in the bar itself,
+    // so F3 steps from the search field too; nowhere else (Ctrl+F in a
+    // terminal is the shell's forward-char).
+    auto findAction = [&](QAction **slot, const QString &text, const char *name,
+                          const QList<QKeySequence> &keys, auto fn) {
+        auto *a = edit->addAction(text, this, fn);
+        a->setObjectName(QString::fromLatin1(name));
+        a->setShortcuts(keys);
+        a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        tabs_->addAction(a);
+        findBar_->addAction(a);
+        *slot = a;
+    };
+    findAction(&findAct_, tr("&Find..."), "find", {QKeySequence(Qt::CTRL | Qt::Key_F)},
+               [this] { showFind(false); });
+    // PyCharm's Replace: Cmd+R on a Mac, Ctrl+R elsewhere.
+    findAction(&replaceAct_, tr("R&eplace..."), "replace", {QKeySequence(Qt::CTRL | Qt::Key_R)},
+               [this] { showFind(true); });
+    // F3 / Shift+F3 everywhere, and the Mac's own Cmd+G / Cmd+Shift+G. Not
+    // Qt's FindNext, which is Ctrl+G on Linux: that is Go to Line here.
+    QList<QKeySequence> nextKeys{QKeySequence(Qt::Key_F3)};
+    QList<QKeySequence> prevKeys{QKeySequence(Qt::SHIFT | Qt::Key_F3)};
+#ifdef Q_OS_MACOS
+    nextKeys << QKeySequence(Qt::CTRL | Qt::Key_G);
+    prevKeys << QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G);
+#endif
+    findAction(&findNextAct_, tr("Find &Next"), "findNext", nextKeys, [this] {
+        if (findBar_->searchText().isEmpty()) {
+            showFind(false);
+            return;
+        }
+        findBar_->setEditor(currentEditor());
+        findBar_->show();
+        findBar_->findNext();
+    });
+    findAction(&findPrevAct_, tr("Find Pre&vious"), "findPrevious", prevKeys, [this] {
+        if (findBar_->searchText().isEmpty()) {
+            showFind(false);
+            return;
+        }
+        findBar_->setEditor(currentEditor());
+        findBar_->show();
+        findBar_->findPrevious();
+    });
+    edit->addSeparator();
     // PyCharm's: Cmd+L on a Mac, Ctrl+G elsewhere (also VS Code's).
 #ifdef Q_OS_MACOS
     const QKeySequence lineKey(Qt::CTRL | Qt::Key_L);
@@ -1774,6 +1840,9 @@ void MainWindow::syncEditActions() {
         selectAllAct_->setEnabled(!le->text().isEmpty());
         for (QAction *a : {indentAct_, unindentAct_, commentAct_, duplicateAct_, goToLineAct_})
             a->setEnabled(false);
+        // The search field is a line edit too: F3 from it still steps.
+        const bool have = currentEditor() != nullptr;
+        for (QAction *a : {findAct_, replaceAct_, findNextAct_, findPrevAct_}) a->setEnabled(have);
         return;
     }
     EditorWidget *ed = currentEditor();
@@ -1791,6 +1860,17 @@ void MainWindow::syncEditActions() {
     commentAct_->setEnabled(rw && !editcmd::lineCommentFor(ed->mode()).isEmpty());
     duplicateAct_->setEnabled(rw);
     goToLineAct_->setEnabled(have);
+    findAct_->setEnabled(have);
+    replaceAct_->setEnabled(rw);
+    findNextAct_->setEnabled(have);
+    findPrevAct_->setEnabled(have);
+}
+
+void MainWindow::showFind(bool withReplace) {
+    EditorWidget *ed = currentEditor();
+    if (!ed) return;
+    findBar_->setEditor(ed);
+    findBar_->activate(withReplace);
 }
 
 bool MainWindow::goToLine(EditorWidget *ed, const QString &spec) {

@@ -185,6 +185,8 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     }
 
     const QString interpreter = resolveInterpreter(python_);
+    const QString adapterPython =
+        toolsPython_.trimmed().isEmpty() ? interpreter : resolveInterpreter(toolsPython_.trimmed());
     const QString cwd = workingDir.isEmpty() ? fi.absolutePath() : workingDir;
     runningInTerminal_ = runInTerminal_ && bool(launcher_);
 
@@ -197,7 +199,8 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     }
 
     // What the adapter is asked to run. "python" is the interpreter for the
-    // SCRIPT; the adapter runs under the same one. -Xfrozen_modules=off
+    // SCRIPT; the adapter runs under adapterPython, which is the same one
+    // unless a tools interpreter is set. -Xfrozen_modules=off
     // silences debugpy's 3.11+ warning and keeps frozen stdlib modules from
     // hiding breakpoints; older interpreters ignore -X options they do not
     // know. internalConsole: output comes back as output events, and stdin is
@@ -226,7 +229,7 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     env.insert("PYTHONIOENCODING", "utf-8");
     process_.setProcessEnvironment(env);
     process_.setWorkingDirectory(cwd);
-    process_.setProgram(interpreter);
+    process_.setProgram(adapterPython);
     process_.setArguments(argv);
 
     errDecoder_.resetState();
@@ -243,6 +246,8 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     // Said every run: "which python did it use" is the first question when
     // debugpy is missing, and on a Mac the answer is not the obvious one.
     Q_EMIT output(tr("[anydebugqt] python: %1\n").arg(interpreter), false);
+    if (adapterPython != interpreter)
+        Q_EMIT output(tr("[anydebugqt] debugpy from: %1\n").arg(adapterPython), false);
     if (!debugpyLogDir_.isEmpty())
         Q_EMIT output(tr("[anydebugqt] debugpy logs: %1\n").arg(debugpyLogDir_), false);
     process_.start();

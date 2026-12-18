@@ -263,6 +263,7 @@ private:
     QVector<NavPoint> back_;
     QFont baseUiFont_;  // the platform's, before settings.json changed it
     std::unique_ptr<Project> project_;
+    QString lspToolsPython_;  // tools.python the language server was started with
     QString defaultPython_;  // the session's own default, before any setPython()
     bool restoring_ = false; // a project's state is being put back: don't save
     // Python and Args as the current run started with them. The fields are

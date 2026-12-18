@@ -1,15 +1,24 @@
 // src/appsettings.h
 //
-// App-wide settings in ~/.anydebug/settings.json: for now the three fonts,
-// for the app's own widgets, the editor, and the terminals and console.
+// App-wide settings in ~/.anydebug/settings.json: the three fonts, for the
+// app's own widgets, the editor, and the terminals and console; and the
+// tools interpreter.
 //
 //   {
 //     "fonts": {
 //       "ui":       { "family": "", "size": 0 },
 //       "editor":   { "family": "", "size": 0 },
 //       "terminal": { "family": "", "size": 0 }
-//     }
+//     },
+//     "tools": { "python": "" }
 //   }
+//
+// tools.python is the interpreter that has debugpy and jedi-language-server
+// installed: it runs the debug adapter and the language server, so neither
+// has to be in a project's venv. The script itself still runs under the
+// project's interpreter. Empty means the project's interpreter does both,
+// as before. A leading ~/ is the home folder; a bare name is looked up the
+// way the Python box's is.
 //
 // An empty family or a size of 0 means the system's choice: the platform's
 // UI font for "ui", its fixed-width font for the other two. Sizes are in
@@ -54,6 +63,8 @@ public:
     FontSpec uiFontSpec() const { return ui_; }
     FontSpec editorFontSpec() const { return editor_; }
     FontSpec terminalFontSpec() const { return terminal_; }
+    // tools.python as written, with a leading ~/ expanded. Empty: unset.
+    QString toolsPython() const { return toolsPython_; }
 
     // The spec applied to a base font: `base` with the family and size
     // replaced where the spec gives them.
@@ -73,6 +84,7 @@ private:
     FontSpec ui_;
     FontSpec editor_;
     FontSpec terminal_;
+    QString toolsPython_;
     QFileSystemWatcher watcher_;
     QTimer debounce_;
 };

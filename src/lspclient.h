@@ -6,9 +6,13 @@
 // do that part for both), and an id -> callback map. What the messages mean
 // for editors is LanguageService's business.
 //
-// THE SERVER is jedi-language-server, run by the PROJECT's interpreter, so
-// Jedi sees the venv's packages: completion and go-to-definition reach into
-// its site-packages. It has no __main__, so it is started through its CLI
+// THE SERVER is jedi-language-server. It runs under the tools interpreter
+// when one is set (settings.json tools.python), otherwise under the
+// PROJECT's. Either way Jedi has to see the project's packages: with a tools
+// interpreter, initialize passes the project's interpreter as
+// workspace.environmentPath and Jedi reads that environment through a
+// subprocess of it, so completion and go-to-definition still reach into the
+// venv's site-packages. It has no __main__, so it is started through its CLI
 // function with -c rather than with -m.
 //
 // POSITIONS: initialize offers UTF-8 position encoding first (LSP 3.17).
@@ -45,15 +49,21 @@ public:
     ~LspClient() override;
 
     // Starts jedi-language-server under `python` with `rootDir` as the
-    // workspace. Stops a running server first. Ready (or Failed) is
-    // announced through stateChanged.
-    void start(const QString &python, const QString &rootDir);
+    // workspace. `environment`, when set and not `python` itself, is the
+    // interpreter whose packages Jedi should see (the project's). Stops a
+    // running server first. Ready (or Failed) is announced through
+    // stateChanged.
+    void start(const QString &python, const QString &rootDir,
+               const QString &environment = QString());
     // shutdown, then exit, then a kill if the process has not gone in two
     // seconds. Safe when nothing runs.
     void stop();
 
     State state() const { return state_; }
     QString python() const { return python_; }
+    // The interpreter Jedi reads packages from: environment as given to
+    // start(), or python() when there was none.
+    QString environment() const { return environment_.isEmpty() ? python_ : environment_; }
     QString rootDir() const { return root_; }
     // Why the last start failed or the server ended: for the status bar.
     QString lastError() const { return lastError_; }
@@ -92,6 +102,7 @@ private:
     QByteArray stderrTail_;
     State state_ = State::Stopped;
     QString python_;
+    QString environment_;  // empty: python_'s own
     QString root_;
     QString lastError_;
     QString encoding_ = QStringLiteral("utf-16");

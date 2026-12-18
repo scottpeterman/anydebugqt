@@ -42,6 +42,27 @@ bool readSpec(const QJsonObject &fonts, const char *key, AppSettings::FontSpec *
     return true;
 }
 
+bool readToolsPython(const QJsonObject &root, QString *out, QString *error) {
+    const QJsonValue tools = root.value("tools");
+    out->clear();
+    if (tools.isUndefined() || tools.isNull()) return true;
+    if (!tools.isObject()) {
+        *error = QStringLiteral("tools is not an object");
+        return false;
+    }
+    const QJsonValue py = tools.toObject().value("python");
+    if (py.isUndefined() || py.isNull()) return true;
+    if (!py.isString()) {
+        *error = QStringLiteral("tools.python is not a string");
+        return false;
+    }
+    QString v = py.toString().trimmed();
+    if (v == QLatin1String("~") || v.startsWith(QLatin1String("~/")))
+        v = QDir::homePath() + v.mid(1);
+    *out = v;
+    return true;
+}
+
 }  // namespace
 
 AppSettings::AppSettings(QObject *parent) : QObject(parent) {
@@ -68,13 +89,15 @@ bool AppSettings::load(QString *error) {
         QDir().mkpath(fi.absolutePath());
         const QJsonObject root{{"fonts", QJsonObject{{"ui", specJson({})},
                                                      {"editor", specJson({})},
-                                                     {"terminal", specJson({})}}}};
+                                                     {"terminal", specJson({})}}},
+                               {"tools", QJsonObject{{"python", ""}}}};
         QSaveFile f(path_);
         if (f.open(QIODevice::WriteOnly)) {
             f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
             f.commit();
         }
         ui_ = editor_ = terminal_ = FontSpec{};
+        toolsPython_.clear();
         watch();
         return true;
     }
@@ -103,9 +126,15 @@ bool AppSettings::load(QString *error) {
         if (error) *error = QDir::toNativeSeparators(path_) + ": " + err;
         return false;
     }
+    QString tools;
+    if (!readToolsPython(doc.object(), &tools, &err)) {
+        if (error) *error = QDir::toNativeSeparators(path_) + ": " + err;
+        return false;
+    }
     ui_ = ui;
     editor_ = editor;
     terminal_ = terminal;
+    toolsPython_ = tools;
     return true;
 }
 
@@ -127,6 +156,7 @@ void AppSettings::watch() {
 void AppSettings::onFileEvent() {
     if (!QFileInfo::exists(path_)) return;  // mid-rename, or deleted: keep what we have
     const FontSpec ui = ui_, editor = editor_, terminal = terminal_;
+    const QString tools = toolsPython_;
     QString err;
     if (!load(&err)) {
         Q_EMIT loadFailed(err);
@@ -135,6 +165,8 @@ void AppSettings::onFileEvent() {
     const auto same = [](const FontSpec &a, const FontSpec &b) {
         return a.family == b.family && a.size == b.size;
     };
-    if (same(ui, ui_) && same(editor, editor_) && same(terminal, terminal_)) return;
+    if (same(ui, ui_) && same(editor, editor_) && same(terminal, terminal_) &&
+        tools == toolsPython_)
+        return;
     Q_EMIT changed();
 }

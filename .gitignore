@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Packaging build directories (scripts/bundle-*.sh)
+build-linux/
+build-mac/

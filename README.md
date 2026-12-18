@@ -171,6 +171,24 @@ cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 
 `./build/anydebugqt --check` prints which grammar corpus it found and the Qt version, then exits.
 
+## Packaging (Linux)
+
+On Ubuntu or Debian, install the build tools once:
+
+```bash
+sudo apt install build-essential cmake git qt6-base-dev libgl-dev python3-venv
+```
+
+Then:
+
+```bash
+./scripts/bundle-linux.sh --install --tools
+./scripts/bundle-linux.sh
+./scripts/bundle-linux.sh --qt ~/Qt/6.10.3/gcc_64
+```
+
+The script builds into `build-linux/` and stages a relocatable tree in `dist/anydebugqt/`: the binary behind a launcher that points it at the tree's own Qt (`lib/`, `plugins/`), the grammar corpus beside it, and the licence texts. A smoke test runs `--check` from the tree and fails unless Qt and the corpus both load from inside it. It then writes `dist/anydebugqt-<version>-linux-<arch>.tar.gz` with a `.sha256` beside it. `--install` runs the tree's `install.sh`: a link in `~/.local/bin` and a menu entry. `--tools` also makes `~/.anydebug/tools` (a venv with debugpy and jedi-language-server) and sets `tools.python` in `settings.json`, keeping the rest of the file. The same `install.sh` is in the tarball, so a tree unpacked on another machine installs the same way.
+
 ## Packaging (macOS)
 
 ```bash

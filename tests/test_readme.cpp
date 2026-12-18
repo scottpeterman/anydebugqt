@@ -2,14 +2,15 @@
 //
 // ANYDEBUG_SHOT=/path/prefix renders the README's feature screenshots from
 // the netdemo project (tests/fixtures/netdemo): <prefix>-terminal.png,
-// -completion.png, -hover.png, -references.png, -evaluate.png and
-// -hover-value.png. Without it the case does nothing.
+// -completion.png, -hover.png, -references.png, -evaluate.png,
+// -hover-value.png and -runconfigs.png. Without it the case does nothing.
 //
 // Run it under Xvfb with QT_QPA_PLATFORM=xcb (README-Claude-Sandbox.md): the
 // shots are taken from the screen, not the window, so tooltips, the
 // completion list and separate dialogs are in them; offscreen has no screen
 // to grab and falls back to the window alone.
 #include <QAction>
+#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -22,6 +23,7 @@
 
 #include "aced/document.h"
 #include "mainwindow.h"
+#include "runconfigdialog.h"
 #include "terminaltab.h"
 #include "testutil.h"
 
@@ -81,7 +83,11 @@ TEST(readme_feature_screenshots) {
     w.move(0, 0);
     w.resize(1400, 860);
     w.show();
-    w.setAppearance(appearance::Mode::Light);
+    // Dark by default, as the README shows them; ANYDEBUG_SHOT_APPEARANCE=light
+    // for the light set.
+    w.setAppearance(qEnvironmentVariable("ANYDEBUG_SHOT_APPEARANCE") == "light"
+                        ? appearance::Mode::Light
+                        : appearance::Mode::Dark);
     w.setDiagnosticsDelay(50);
     CHECK(w.openProject(r));
     w.pythonField()->setText(testPython());
@@ -183,6 +189,24 @@ TEST(readme_feature_screenshots) {
     }
     w.stopDebugging();
     waitFor([&] { return !w.session()->isActive(); }, 10000);
+
+    // Run/Debug Configurations, over the window, with two configurations.
+    if (Project *p = w.project()) {
+        p->runConfigs = {{"inventory", r + "/inventory.py", "--site iad1 -v", QString(), QString()},
+                         {"tests", r + "/tests/test_inventory.py", "", QString(), QString()}};
+        w.selectRunConfig("inventory");
+        // Through the Args box, as a user would; selecting again stores it.
+        w.argsField()->setText("--site iad1 -v");
+        w.selectRunConfig("inventory");
+        if (EvaluateDialog *d = w.evaluateDialog()) d->close();
+        for (QWidget *tw : QApplication::topLevelWidgets())
+            if (qobject_cast<ValueViewer *>(tw)) tw->close();
+        RunConfigDialog dlg(*p, QString(), &w);
+        dlg.show();
+        dlg.move(w.geometry().center() - QPoint(380, 190));
+        pump(400);
+        shoot(&w, shot + "-runconfigs.png", QRect(0, 0, 1400, 860));
+    }
     w.setAppearance(appearance::Mode::System);
     QSettings("anydebugqt", "anydebugqt").remove("watches");
 }

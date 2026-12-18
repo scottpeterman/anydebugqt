@@ -128,6 +128,40 @@ TEST(tools_python_is_read_from_settings_json) {
     CHECK(s.toolsPython().isEmpty());
 }
 
+TEST(tools_python_takes_a_windows_path_with_single_backslashes) {
+    SettingsFile sf;
+    AppSettings s;
+    // As pasted from Explorer: \U and \s are illegal JSON escapes, and the
+    // whole file used to fail to load.
+    sf.write("{\"tools\": {\"python\": \"C:\\Users\\speterman\\anydebug-tools\\Scripts\\python.exe\"}}");
+    QString err;
+    CHECK(s.load(&err));
+    CHECK_EQ(s.toolsPython(), QStringLiteral("C:\\Users\\speterman\\anydebug-tools\\Scripts\\python.exe"));
+    // Written properly, it reads the same and the lenient pass never runs.
+    sf.write("{\"tools\": {\"python\": \"C:\\\\Users\\\\speterman\\\\python.exe\"}}");
+    CHECK(s.load(&err));
+    CHECK_EQ(s.toolsPython(), QStringLiteral("C:\\Users\\speterman\\python.exe"));
+    sf.write("{\"tools\": {\"python\": \"C:/Users/speterman/python.exe\"}}");
+    CHECK(s.load(&err));
+    CHECK_EQ(s.toolsPython(), QStringLiteral("C:/Users/speterman/python.exe"));
+}
+
+TEST(tools_python_with_legal_escapes_only_is_refused_not_mangled) {
+    SettingsFile sf;
+    AppSettings s;
+    // One escape JSON does not have (\p) and the whole path is literal,
+    // \t and \n included.
+    sf.write("{\"tools\": {\"python\": \"C:\\tools\\new\\python.exe\"}}");
+    QString err;
+    CHECK(s.load(&err));
+    CHECK_EQ(s.toolsPython(), QStringLiteral("C:\\tools\\new\\python.exe"));
+    // Every escape legal JSON: it parses, to a tab, a newline and a
+    // backspace, and that is refused with a message saying why.
+    sf.write("{\"tools\": {\"python\": \"C:\\tools\\new\\bin\"}}");
+    CHECK(!s.load(&err));
+    CHECK(err.contains("control character"));
+}
+
 TEST(a_project_python_without_debugpy_is_reported_without_tools) {
     BareVenv v;
     CHECK(v.ok);

@@ -101,7 +101,12 @@ MainWindow *makeWindow() {
 
 QString interpreterOf(const QString &venvPython) {
     // What sys.executable reports: the venv's path, not the symlink target.
-    return QFileInfo(venvPython).absoluteFilePath();
+    // The directory is resolved, though: on macOS the temporary directory is
+    // under /var, a symlink to /private/var, and Python reports the latter.
+    // Both sides of a comparison go through this, so it holds either way.
+    const QFileInfo fi(venvPython);
+    const QString dir = QFileInfo(fi.absolutePath()).canonicalFilePath();
+    return (dir.isEmpty() ? fi.absolutePath() : dir) + '/' + fi.fileName();
 }
 
 }  // namespace
@@ -159,7 +164,7 @@ TEST(the_tools_python_debugs_a_project_venv_without_debugpy) {
     const int f = run.frames[0].id;
     // The script runs under the venv, sees the venv's own module, and has
     // none of the tools interpreter's site-packages on its path.
-    CHECK_EQ(unquote(eval(s, "sys.executable", f)), interpreterOf(v.python));
+    CHECK_EQ(interpreterOf(unquote(eval(s, "sys.executable", f))), interpreterOf(v.python));
     CHECK_EQ(unquote(eval(s, "marker_pkg.WHERE", f)), QStringLiteral("project venv"));
     CHECK_EQ(eval(s, "any('site-packages' in p and not p.startswith(sys.prefix) for p in sys.path)", f),
              QStringLiteral("False"));

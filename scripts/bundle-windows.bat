@@ -114,20 +114,22 @@ REM above 6.10.3 -- and the resulting mismatch is the exact thing this script is
 REM supposed to prevent, because it deploys one Qt's DLLs beside a binary linked
 REM against another. PowerShell's [version] cast compares the parts as numbers,
 REM which is the only correct way to order these.
-if "%QTPREFIX%"=="" if exist "C:\Qt" (
-    for /f "delims=" %%D in ('powershell -NoProfile -Command ^
-        "Get-ChildItem 'C:\Qt' -Directory -Filter '6.*' ^| Where-Object { $_.Name -match '^^6\.' } ^| Sort-Object { [version]$_.Name } -Descending ^| Select-Object -ExpandProperty Name" 2^>nul') do (
-        if "!QTPREFIX!"=="" (
-            for /f "delims=" %%E in ('dir /b /ad "C:\Qt\%%D\msvc*_64" 2^>nul') do (
-                if "!QTPREFIX!"=="" set "QTPREFIX=C:\Qt\%%D\%%E"
-            )
-        )
-    )
-    if not "!QTPREFIX!"=="" (
-        echo ==^> guessed Qt at !QTPREFIX!
-        echo     ^(pass --qt or set CMAKE_PREFIX_PATH to choose a different one^)
-    )
-)
+REM NO CARETS, NO for /f, AND NOT INSIDE A ( ) BLOCK. This was a for /f over
+REM a quoted PowerShell pipeline with its pipes written ^| -- but a caret is an
+REM escape only OUTSIDE quotes, so PowerShell received "^|" literally, failed to
+REM parse, and 2^>nul hid the error: nothing was ever found, even with
+REM C:\Qt\6.10.3\msvc2022_64 sitting right there. Here PowerShell prints the
+REM path to a file, and set /p reads it back. The pipes are inside the quoted
+REM string, where cmd leaves them alone.
+if not "%QTPREFIX%"=="" goto :qt_guessed
+if not exist "C:\Qt" goto :qt_guessed
+powershell -NoProfile -Command "$d = Get-ChildItem -Path 'C:\Qt' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^6\.\d+(\.\d+)*$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Get-ChildItem -Path $_.FullName -Directory -Filter 'msvc*_64' -ErrorAction SilentlyContinue } | Select-Object -First 1; if ($d) { $d.FullName }" > "%TEMP%\anydebug_qtprefix.txt"
+set /p QTPREFIX=<"%TEMP%\anydebug_qtprefix.txt"
+del "%TEMP%\anydebug_qtprefix.txt" >nul 2>nul
+if "%QTPREFIX%"=="" goto :qt_guessed
+echo ==^> guessed Qt at %QTPREFIX%
+echo     (pass --qt or set CMAKE_PREFIX_PATH to choose a different one)
+:qt_guessed
 
 if "%QTPREFIX%"=="" (
     echo error: no Qt prefix. Either:

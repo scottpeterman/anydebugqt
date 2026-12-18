@@ -33,6 +33,7 @@
 #include "terminaltab.h"
 
 class QAction;
+class QComboBox;
 class QActionGroup;
 class QDockWidget;
 class QMenu;
@@ -96,7 +97,17 @@ public:
     Project *project() const { return project_.get(); }
     ProjectTree *projectTree() const { return tree_; }
     // Opens path and starts debugging it. Right-click > Debug in the tree.
+    // In a project, the file's run configuration (added if it has none) is
+    // selected first, so the next Start runs it again.
     void debugFile(const QString &path);
+
+    // The toolbar's run configuration box: the project's configurations,
+    // then Current File, then Edit Configurations. Start runs what it shows.
+    QComboBox *runConfigBox() const { return runCombo_; }
+    // Selects a configuration by name; empty is Current File.
+    void selectRunConfig(const QString &name);
+    // Run > Edit Configurations. Modal; true if OK changed anything.
+    bool editRunConfigs();
 
     // View > Appearance. Saved app-wide. The editor follows: the dark palette
     // (Tomorrow Night) on a dark result, the light one (Dayfold) on a light.
@@ -105,7 +116,9 @@ public:
     bool isDark() const { return dark_; }
     const acedqt::Palette &editorPalette() const { return palette_; }
 
-    // F5: start the current tab's script, or continue if paused.
+    // F5: start the selected run configuration (Current File: the current
+    // tab's script, which then becomes a configuration), or continue if
+    // paused.
     void startOrContinue();
     void stopDebugging();
 
@@ -210,6 +223,12 @@ private:
     void onPathRemoved(const QString &path);
     void updateActions();
     void updateTitle();
+    void rebuildRunCombo();
+    // The Args field edits the selected configuration's arguments, or
+    // Current File's. storeArgs() writes the field to whichever it was
+    // loaded from; loadArgs() fills it from the selection.
+    void storeArgs();
+    void loadArgs();
 
     void onStateChanged(DebugSession::State s);
     void onStopped(const QString &reason, const QString &description,
@@ -313,6 +332,9 @@ private:
     QLineEdit *replInput_ = nullptr;
     QLineEdit *pythonEdit_ = nullptr;
     QLineEdit *argsEdit_ = nullptr;
+    QComboBox *runCombo_ = nullptr;
+    QAction *editRunAct_ = nullptr;
+    QString argsOwner_;  // the configuration the Args field shows; empty: Current File
     QLabel *stateLabel_ = nullptr;
     ProjectTree *tree_ = nullptr;
     QDockWidget *treeDock_ = nullptr;

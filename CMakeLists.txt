@@ -110,6 +110,8 @@ add_library(anydebug_lib STATIC
     src/grammarpath.h
     src/project.cpp
     src/project.h
+    src/runconfigdialog.cpp
+    src/runconfigdialog.h
     src/projecttree.cpp
     src/projecttree.h
     src/recents.cpp
@@ -203,6 +205,8 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_variablemenu.cpp
         tests/test_language.cpp
         tests/test_assist.cpp
+        tests/test_imported.cpp
+        tests/test_runconfigs.cpp
         tests/test_readme.cpp
         tests/test_tools.cpp
         tests/test_library.cpp

@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QComboBox>
 #include <QListWidget>
+#include <QComboBox>
 #include <QMouseEvent>
 #include <QMap>
 #include <QToolTip>
@@ -49,6 +50,7 @@
 #include "grammarpath.h"
 #include "projecttree.h"
 #include "recents.h"
+#include "runconfigdialog.h"
 #include "terminaltab.h"
 
 #ifndef ANYDEBUG_VERSION
@@ -68,6 +70,10 @@ constexpr int kPathRole = Qt::UserRole + 5;  // Problems and References rows
 constexpr int kRowRole = Qt::UserRole + 6;
 constexpr int kColRole = Qt::UserRole + 7;  // evaluateName, or the expression
 constexpr int kLibraryRole = Qt::UserRole + 8;  // Call Stack: a library frame
+// The run configuration box's special entries, as item data. A configuration's
+// own entry carries its name, which can be neither of these.
+const QString kCurrentFileItem = QStringLiteral("\x01current-file");
+const QString kEditConfigsItem = QStringLiteral("\x01edit");
 const char *kPlaceholder = "\u2026";  // the dummy child that makes an item expandable
 
 bool rowHas(const EditorWidget *ed, LM kind, int row) {
@@ -277,6 +283,10 @@ void MainWindow::buildActions() {
     add(&intoAct_, tr("Step &Into"), "stepInto", intoKey, [this] { session_.stepInto(); });
     add(&outAct_, tr("Step O&ut"), "stepOut", outKey, [this] { session_.stepOut(); });
     debug->addSeparator();
+    editRunAct_ = debug->addAction(tr("Edit &Run Configurations..."), this,
+                                   [this] { editRunConfigs(); });
+    editRunAct_->setObjectName("editRunConfigs");
+    debug->addSeparator();
     add(&bpAct_, tr("Toggle &Breakpoint"), "toggleBreakpoint", QKeySequence(Qt::Key_F9),
         [this] {
             if (EditorWidget *ed = currentEditor()) toggleBreakpoint(ed, ed->cursor().row);
@@ -428,6 +438,22 @@ void MainWindow::buildActions() {
         if (!restoring_ && lang_.state() != LspClient::State::Stopped) restartLanguageServer();
     });
     tb->addSeparator();
+    runCombo_ = new QComboBox(tb);
+    runCombo_->setObjectName("runConfig");
+    runCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    runCombo_->setMinimumContentsLength(12);
+    runCombo_->setToolTip(tr("What Start runs"));
+    tb->addWidget(runCombo_);
+    connect(runCombo_, &QComboBox::activated, this, [this](int i) {
+        const QString d = runCombo_->itemData(i).toString();
+        if (d == kEditConfigsItem) {
+            // Not a selection: put the box back, then open the editor.
+            rebuildRunCombo();
+            editRunConfigs();
+            return;
+        }
+        selectRunConfig(d == kCurrentFileItem ? QString() : d);
+    });
     for (QAction *a : {startAct_, pauseAct_, stopAct_}) tb->addAction(a);
     tb->addSeparator();
     for (QAction *a : {overAct_, intoAct_, outAct_}) tb->addAction(a);
@@ -629,8 +655,10 @@ void MainWindow::loadAppRunSettings() {
     restoring_ = true;
     pythonEdit_->setText(s.value("python").toString());
     argsEdit_->setText(s.value("args").toString());
+    argsOwner_.clear();
     setWatches(s.value("watches").toStringList());
     restoring_ = false;
+    if (runCombo_) rebuildRunCombo();
     updatePythonPlaceholder();
 }
 
@@ -936,7 +964,7 @@ bool MainWindow::reopenLastProject() {
 
 void MainWindow::captureWorkspace() {
     project_->interpreter = pythonEdit_->text().trimmed();
-    project_->args = argsEdit_->text();
+    storeArgs();
     project_->watches = watchExpressions();
     project_->openFiles.clear();
     for (int i = 0; i < tabs_->count(); ++i) {
@@ -955,7 +983,8 @@ void MainWindow::captureWorkspace() {
 void MainWindow::restoreWorkspace() {
     restoring_ = true;
     pythonEdit_->setText(project_->interpreter);
-    argsEdit_->setText(project_->args);
+    rebuildRunCombo();
+    loadArgs();
     setWatches(project_->watches);
     tree_->setRoot(project_->root(), project_->exclude, project_->expanded);
     for (const Project::OpenFile &f : std::as_const(project_->openFiles)) {
@@ -1021,7 +1050,9 @@ void MainWindow::onPathRenamed(const QString &from, const QString &to) {
         bpDirty_.insert(m.second);
         bpTimer_.start();
     }
-    if (!moved.isEmpty()) {
+    const bool configs = project_ && project_->renamePath(f, to);
+    if (configs) rebuildRunCombo();
+    if (!moved.isEmpty() || configs) {
         updateTitle();
         saveSettings();
     }
@@ -1143,10 +1174,34 @@ void MainWindow::startOrContinue() {
     }
     if (session_.state() != DebugSession::State::Idle) return;
     EditorWidget *ed = currentEditor();
-    if (!ed) {
+
+    // What to run. With a project, the selected configuration; Current File
+    // runs the tab in front and makes it the selection, as PyCharm does, so
+    // the next Start runs it again from whatever tab is in front then.
+    std::optional<Project::RunConfig> config;
+    if (project_) {
+        storeArgs();
+        if (project_->runIndex(project_->currentRun) < 0) {
+            if (!ed) {
+                statusBar()->showMessage(tr("Open a Python file to debug"), 5000);
+                return;
+            }
+            const int i = project_->ensureRunConfig(pathOf(ed), argsEdit_->text());
+            selectRunConfig(project_->runConfigs[i].name);
+        }
+        config = project_->runConfigs[project_->runIndex(project_->currentRun)];
+        if (!QFileInfo(config->script).isFile()) {
+            const QString m = tr("%1: no such script: %2")
+                                  .arg(config->name, QDir::toNativeSeparators(config->script));
+            appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
+            statusBar()->showMessage(m, 8000);
+            return;
+        }
+    } else if (!ed) {
         statusBar()->showMessage(tr("Open a Python file to debug"), 5000);
         return;
     }
+
     // Run what is on screen. debugpy reads the file from disk, and a
     // breakpoint on a line that only exists in the buffer would never bind.
     for (EditorWidget *e : std::as_const(editors_))
@@ -1160,7 +1215,7 @@ void MainWindow::startOrContinue() {
     bpDirty_.clear();
     // The cursor out of Python and Args before they turn read-only, so no
     // half-finished edit or input-method composition is left open in them.
-    if (QWidget *f = QApplication::focusWidget(); f == pythonEdit_ || f == argsEdit_)
+    if (QWidget *f = QApplication::focusWidget(); (f == pythonEdit_ || f == argsEdit_) && ed)
         ed->setFocus(Qt::OtherFocusReason);
     runPython_ = pythonEdit_->text();
     runArgs_ = argsEdit_->text();
@@ -1168,21 +1223,27 @@ void MainWindow::startOrContinue() {
 
     QString python = pythonEdit_->text().trimmed();
     QString cwd;
+    QString script;
+    QString args = argsEdit_->text();
     if (project_) {
-        saveSettings();  // the field as typed, into project.json
-        python = project_->effectivePython();
-        cwd = project_->root();
+        saveSettings();  // the fields as typed, into project.json
+        python = project_->effectivePython(*config);
+        cwd = project_->effectiveCwd(*config);
+        script = config->script;
+        args = config->args;
+    } else {
+        script = pathOf(ed);
     }
     session_.setPython(python.isEmpty() ? defaultPython_ : python);
     session_.setToolsPython(settings_.toolsPython());
     session_.setRunInTerminal(runInTermAct_->isChecked());
     session_.setJustMyCode(!stepIntoLibAct_->isChecked());
-    const QString script = pathOf(ed);
     runScript_ = script;
     panel_->setCurrentWidget(consoleBox_);
-    appendConsole(tr("\n--- %1 %2\n").arg(QFileInfo(script).fileName(), argsEdit_->text()),
+    appendConsole(tr("\n--- %1 %2\n")
+                      .arg(config ? config->name : QFileInfo(script).fileName(), args),
                   false);
-    session_.start(script, QProcess::splitCommand(argsEdit_->text()), cwd);
+    session_.start(script, QProcess::splitCommand(args), cwd);
 }
 
 void MainWindow::debugFile(const QString &path) {
@@ -1191,7 +1252,89 @@ void MainWindow::debugFile(const QString &path) {
         return;
     }
     if (!openPath(path)) return;
+    if (project_) {
+        storeArgs();
+        const int i = project_->ensureRunConfig(DebugSession::normalizePath(path), QString());
+        selectRunConfig(project_->runConfigs[i].name);
+    }
     startOrContinue();
+}
+
+void MainWindow::rebuildRunCombo() {
+    const QSignalBlocker block(runCombo_);
+    runCombo_->clear();
+    if (project_) {
+        for (const Project::RunConfig &c : std::as_const(project_->runConfigs)) {
+            runCombo_->addItem(c.name, c.name);
+            const int i = runCombo_->count() - 1;
+            const bool missing = !QFileInfo(c.script).isFile();
+            runCombo_->setItemData(i,
+                                   missing ? tr("%1 (missing)").arg(QDir::toNativeSeparators(c.script))
+                                           : QDir::toNativeSeparators(project_->relative(c.script)),
+                                   Qt::ToolTipRole);
+        }
+        if (!project_->runConfigs.isEmpty()) runCombo_->insertSeparator(runCombo_->count());
+    }
+    runCombo_->addItem(tr("Current File"), kCurrentFileItem);
+    runCombo_->setItemData(runCombo_->count() - 1, tr("The tab in front"), Qt::ToolTipRole);
+    if (project_) {
+        runCombo_->insertSeparator(runCombo_->count());
+        runCombo_->addItem(tr("Edit Configurations..."), kEditConfigsItem);
+    }
+    const int cur = project_ ? project_->runIndex(project_->currentRun) : -1;
+    runCombo_->setCurrentIndex(cur >= 0 ? runCombo_->findData(project_->currentRun)
+                                        : runCombo_->findData(kCurrentFileItem));
+}
+
+void MainWindow::storeArgs() {
+    if (!project_) return;
+    const int i = project_->runIndex(argsOwner_);
+    if (i >= 0)
+        project_->runConfigs[i].args = argsEdit_->text();
+    else
+        project_->args = argsEdit_->text();
+}
+
+void MainWindow::loadArgs() {
+    if (!project_) return;
+    const int i = project_->runIndex(project_->currentRun);
+    argsOwner_ = i >= 0 ? project_->currentRun : QString();
+    const bool was = restoring_;
+    restoring_ = true;
+    argsEdit_->setText(i >= 0 ? project_->runConfigs[i].args : project_->args);
+    argsEdit_->setPlaceholderText(i >= 0 ? tr("arguments for %1").arg(project_->currentRun)
+                                         : tr("script arguments"));
+    restoring_ = was;
+}
+
+void MainWindow::selectRunConfig(const QString &name) {
+    if (!project_) return;
+    storeArgs();  // the field's text to the configuration it belonged to
+    project_->currentRun = project_->runIndex(name) >= 0 ? name : QString();
+    rebuildRunCombo();
+    loadArgs();
+    saveSettings();
+}
+
+bool MainWindow::editRunConfigs() {
+    if (!project_ || session_.state() != DebugSession::State::Idle) return false;
+    storeArgs();
+    EditorWidget *ed = currentEditor();
+    const QString newScript =
+        ed && !libraryEditors_.contains(ed) ? pathOf(ed) : QString();
+    RunConfigDialog dlg(*project_, newScript, this);
+    if (dlg.exec() != QDialog::Accepted) return false;
+    const auto configs = dlg.configs();
+    const QString sel = dlg.selectedName();
+    if (configs == project_->runConfigs && sel == project_->currentRun) return false;
+    project_->runConfigs = configs;
+    // The one selected in the dialog becomes the one Start runs; with none
+    // left, Current File.
+    project_->currentRun = project_->runIndex(sel) >= 0 ? sel : QString();
+    rebuildRunCombo();
+    loadArgs();
+    saveSettings();
+    return true;
 }
 
 void MainWindow::stopDebugging() {
@@ -1237,6 +1380,8 @@ void MainWindow::updateActions() {
     stepIntoLibAct_->setEnabled(idle);  // likewise: justMyCode is a launch setting
     pythonEdit_->setReadOnly(!idle);
     argsEdit_->setReadOnly(!idle);
+    if (runCombo_) runCombo_->setEnabled(idle && project_);
+    if (editRunAct_) editRunAct_->setEnabled(idle && project_);
     // Switching projects mid-run would take the run's files away from it.
     openFolderAct_->setEnabled(idle);
     closeProjectAct_->setEnabled(idle && project_);

@@ -41,6 +41,7 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 ### Debugging
 
 - **Breakpoints:** click the lane left of the line numbers, or press F9. They stay on their code while you edit. A breakpoint debugpy could not bind shows as a hollow ring. If debugpy moves a breakpoint (one on a blank line goes to the nearest statement), the dot moves with it.
+- **Run configurations:** the box left of Start says what Start runs, whichever tab is in front. With Current File selected, Start runs the tab in front and saves it as a configuration named after the file, then selects it, as PyCharm does. Right-click → Debug in the tree does the same for that file. Edit Configurations (at the bottom of the box, or Debug → Edit Run Configurations) adds, copies and removes them and edits each one's script, parameters, working directory (blank: the project root) and interpreter (blank: the Python box). The Args box edits the selected configuration's parameters. They need a project; without one, Start runs the current tab.
 - **Stepping:** Start/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). On a Mac, where F11 is Show Desktop, the step keys are PyCharm's: Step Over F8, Step Into F7, Step Out Shift+F8. The arrow marks where execution is, and a band marks the frame you are looking at.
 - **Library code:** by default Step Into stays in your code and steps over calls into installed packages and the standard library (debugpy's `justMyCode`). Debug → Step Into Library Code, read at the next run, lets it go into them. A file it reaches outside the project, or in any `site-packages`, opens read-only under a yellow bar that names it, with an **Edit Anyway** button. Library frames are greyed in the Call Stack, library tabs are greyed too, and they are not saved with the workspace or added to the recent files. With the option on, Break on Raised Exceptions also stops on raises inside libraries.
 - **Call Stack:** click a frame to see its source line, variables and watches. The arrow stays on the line that is actually executing.
@@ -148,7 +149,7 @@ The first time a folder is opened, `.anydebugqt/` is created in it:
 
 | File | Holds | Share it? |
 |---|---|---|
-| `project.json` | `interpreter` and `args` (the toolbar's Python and Args boxes), and `exclude`, the names and wildcards the tree hides | Yes |
+| `project.json` | `interpreter` (the toolbar's Python box), `run` (the run configurations and the one selected), `args` (Current File's arguments), and `exclude`, the names and wildcards the tree hides | Yes |
 | `workspace.json` | open tabs and their caret positions, the current tab, watches, expanded tree folders | No: `.anydebugqt/.gitignore` lists it |
 
 Paths inside the project are stored relative to its root. Breakpoints are not saved: they last as long as their tab. Edit `exclude` by hand and reopen the project to apply it; the default hides `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.anydebugqt`, `*.pyc`, `.DS_Store`, `.idea`, `.vscode`, `.mypy_cache` and `.pytest_cache`. A settings file that does not parse is reported in the console and left untouched rather than overwritten.
@@ -263,7 +264,7 @@ The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMA
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.
 - **Multiple processes:** subprocesses are not debugged, and there is one session at a time.
-- **Run configurations:** one Python and one Args box for now; named configurations per project, `-m module` runs and `~` in arguments are Phase 7.
+- **Run configurations:** no `-m module` runs, environment variables or `~` expansion in arguments yet (Phase 7).
 - **Squiggles:** a problem tints its whole row; underlining the exact range needs an API in anyeditqt.
 - **More linting:** jedi reports syntax errors only. Undefined names and unused imports need a second server such as `ruff server`.
 - **Platforms:** built and tested on Linux and macOS, and on Debian Bookworm arm64 in a container (see Raspberry Pi above). There is no Windows build script yet; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.

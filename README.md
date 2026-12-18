@@ -4,15 +4,19 @@ A Python debugger and small IDE in a native C++/Qt window: breakpoints, stepping
 
 [debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
 
-![anydebugqt in light mode, paused at a breakpoint inside summarise(), with a project open](screenshots/anydebugqt-light.png)
+![anydebugqt in dark mode, paused at a breakpoint inside summarise(), with a project open](screenshots/anydebugqt-dark.png)
 
-![The same session in dark mode](screenshots/anydebugqt-dark.png)
+![The same session in light mode](screenshots/anydebugqt-light.png)
 
-Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, and the call stack. View → Appearance switches between the two.
+Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, and the call stack. The toolbar holds the interpreter, the arguments, the run configuration and the debug controls. View → Appearance switches between dark and light.
 
 Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built and tested on Linux and macOS.
 
 ## A tour
+
+**Run configurations.** The box beside Start says what Start runs, whichever tab is in front: the script, its parameters, working directory and interpreter, edited in Run/Debug Configurations and kept in the project.
+
+![Run/Debug Configurations with two configurations](screenshots/anydebugqt-runconfigs.png)
 
 **Evaluate Expression and View Value.** Option+F8 evaluates in the paused frame and the result expands like Variables; right-click an item to re-centre on it. View Value shows a whole value, pretty-printed and wrapped, where Variables cuts it short.
 
@@ -214,7 +218,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 108 cases in one binary:
+There are 126 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
@@ -223,6 +227,9 @@ There are 108 cases in one binary:
 - `settings.json`: defaults, fonts applied live, a broken file left alone.
 - Library code: Step Into staying in user code by default, and with Step Into Library Code on, a site-packages module opened read-only under the library bar, greyed in the Call Stack, kept out of the workspace and recents, and unlocked by Edit Anyway.
 - The tools interpreter: a project venv with neither debugpy nor jedi-language-server installed is debugged (in the Console and in a terminal tab) and gets completion and definitions from its own packages, with both tools running from `tools.python`.
+- Run configurations: `project.json` round trips, the Args box following the selection, Start running the selected configuration with another tab in front, a missing script, Debug from the tree, renames, and the Edit Configurations dialog.
+- A second project file: breakpoints in an imported file, and Step Into from the keyboard, the action and the toolbar button.
+- The toolbar: icons on every debug action, tooltips with the key, Start turning into Continue while paused.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
 The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `ANYDEBUG_TARGET_PYTHON` to test a different Python version. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
@@ -240,6 +247,8 @@ src/fsutil.*         natural sort and Reveal in Finder, taken from anyfileqt
 src/appearance.*     View > Appearance: System, Light, Dark, taken from anyeditqt
 src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodified
 src/appsettings.*    ~/.anydebug/settings.json: fonts and the tools interpreter, reloaded on save
+src/runconfigdialog.* Debug > Edit Run Configurations
+src/toolicons.*      the toolbar's icons, drawn with QPainter in light and dark sets
 src/evaluatedialog.* Debug > Evaluate Expression
 src/valueviewer.*    View Value, and the Quick Documentation window
 src/lspclient.*      LSP wire: jedi-language-server over stdio, JSON-RPC, initialize/shutdown
@@ -260,6 +269,10 @@ The editor needed two additions to anyeditqt, both in its `EditorWidget`: the br
 ## Not yet
 
 The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMAP.md`. The main gaps today:
+
+- **Files changed on disk:** an open tab does not notice when its file changes underneath it (`git pull`, `git checkout`, another editor). It keeps the old text, and saving it writes that back. Close and reopen the tab after changing files outside the app. First in Phase 10.
+- **Editing basics:** no Edit menu, no right-click menu in the editor, and no Find, Replace or Find in Files yet (the keys for undo, cut, copy and paste work). Phase 10.
+- **New projects:** a project is a folder you open; there is no New Project dialog, interpreter picker or Create venv yet. Phase 11.
 
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.

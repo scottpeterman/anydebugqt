@@ -73,8 +73,11 @@ constexpr int kColRole = Qt::UserRole + 7;  // evaluateName, or the expression
 constexpr int kLibraryRole = Qt::UserRole + 8;  // Call Stack: a library frame
 // The run configuration box's special entries, as item data. A configuration's
 // own entry carries its name, which can be neither of these.
-const QString kCurrentFileItem = QStringLiteral("\x01current-file");
-const QString kEditConfigsItem = QStringLiteral("\x01edit");
+// "\x01" "..." as two literals: a hex escape runs on through every hex digit
+// after it, so "\x01current" and "\x01edit" are one out-of-range escape each,
+// which MSVC refuses (C7744) and GCC and Clang only warn about.
+const QString kCurrentFileItem = QStringLiteral("\x01" "current-file");
+const QString kEditConfigsItem = QStringLiteral("\x01" "edit");
 const char *kPlaceholder = "\u2026";  // the dummy child that makes an item expandable
 
 bool rowHas(const EditorWidget *ed, LM kind, int row) {

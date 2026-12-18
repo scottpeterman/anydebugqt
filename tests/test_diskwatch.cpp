@@ -11,6 +11,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 
+#include <cstdio>
 #include <ostream>
 
 #include "aced/document.h"
@@ -50,13 +51,34 @@ void write(const QString &path, const QByteArray &text) {
 
 // What git and most editors do: a new file renamed over the old one, so the
 // old inode (and an inotify watch on it) is gone.
-// False if the save failed: on Windows, a handle without FILE_SHARE_DELETE
-// held by the watcher would make exactly this fail.
+// False if the save failed. On Windows a rename over a file fails while
+// anyone holds it without FILE_SHARE_DELETE, and on a CI runner that is
+// often the virus scanner, which opens every file just after it is written.
+// Real tools (git, editors) retry for the same reason, so this does too, for
+// up to two seconds, and says why if it still cannot.
 bool replace(const QString &path, const QByteArray &text) {
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(text);
-    return f.commit();
+    QString why;
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        QSaveFile f(path);
+        if (f.open(QIODevice::WriteOnly)) {
+            f.write(text);
+            if (f.commit()) return true;
+        }
+        why = f.errorString();
+        pump(50);
+    }
+    std::fprintf(stderr, "    replace %s failed: %s\n", qUtf8Printable(path), qUtf8Printable(why));
+    return false;
+}
+
+// QFile::remove() with the same allowance.
+bool removeFile(const QString &path) {
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        if (QFile::remove(path)) return true;
+        pump(50);
+    }
+    std::fprintf(stderr, "    remove %s failed\n", qUtf8Printable(path));
+    return false;
 }
 
 QByteArray lines(int n) {
@@ -113,7 +135,7 @@ TEST(filewatch_reports_outside_changes_but_not_its_own_saves) {
     CHECK(waitFor([&] { return changed.count() == 3; }, 3000));
 
     // Deleted, then back.
-    CHECK(QFile::remove(f));
+    CHECK(removeFile(f));
     CHECK(waitFor([&] { return removed.count() == 1; }, 3000));
     write(f, "back\n");
     CHECK(waitFor([&] { return changed.count() == 4; }, 3000));
@@ -248,7 +270,7 @@ TEST(disk_a_deleted_file_marks_its_tab_and_coming_back_clears_it) {
     MainWindow &w = win.w;
     EditorWidget *ed = w.openPath(f);
 
-    QFile::remove(f);
+    CHECK(removeFile(f));
     CHECK(waitFor([&] { return w.isDeletedOnDisk(ed); }, 3000));
     CHECK_EQ(tabText(w, ed), QString("mod.py (deleted)"));
     CHECK(!w.diskBar()->isHidden());
@@ -274,7 +296,7 @@ TEST(disk_close_on_a_deleted_file_closes_its_tab) {
     Window win;
     MainWindow &w = win.w;
     EditorWidget *ed = w.openPath(f);
-    QFile::remove(f);
+    CHECK(removeFile(f));
     CHECK(waitFor([&] { return w.isDeletedOnDisk(ed); }, 3000));
     w.resolveDiskBar(ed, true);
     CHECK(w.editorForPath(f) == nullptr);

@@ -11,13 +11,13 @@ Make testing easier first: open a folder as a project, and get straight back to 
 | Feature | Model | Notes |
 |---|---|---|
 | Open Folder as a project | File → Open Folder... (PyCharm: Open) | The project is the folder. Its root is the tree's root and the working directory for runs. Loose tabs open at the time stay open and join the project's workspace. |
-| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations when Phase 7 lands. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
+| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
 | Watches per project | Both IDEs | In `workspace.json` while a project is open; the app-wide QSettings list applies with no project. |
 | Breakpoints | n/a | Not saved, by choice: they last as long as their tab. |
 | Interpreter and args from the project | Project interpreter (PyCharm), selected interpreter (VS Code) | The toolbar's Python and Args boxes are the project's `interpreter` and `args`, saved as soon as an edit is finished. With the box empty, a `.venv/` or `venv/` in the root is the default, shown as the placeholder. A relative path is resolved against the root. Pulled forward from Phase 7. |
 | Recent files and projects | File → Open Recent | Two lists in QSettings, 10 entries each, with missing paths dropped when the menu opens. The last project reopens at launch (PyCharm's default) unless File → Reopen Last Project at Startup is off; Close Project forgets it. A folder on the command line, or dropped on the Dock icon, opens as the project. |
 | Project tree | Project tool window (PyCharm), Explorer (VS Code) | A left dock, full height, adapted from anyfileqt's `NavPane`; see below. |
-| Debug from the tree | Right-click → Debug 'x.py' | Opens the file and starts it. F5 still runs the current tab: a remembered run target waits for Phase 7's run configurations. |
+| Debug from the tree | Right-click → Debug 'x.py' | Opens the file, selects its run configuration (adding one if needed) and starts it. |
 
 ### Project tree: what comes from anyfileqt
 
@@ -134,7 +134,7 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
-| Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Replaces the Python and Args boxes on the toolbar. Stored in `.anydebugqt/project.json` (Phase 1). |
+| Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Done for scripts: the toolbar box, Current File, Edit Configurations, `run` in `project.json`. Environment variables and modules are left. |
 | `~` and quoting in parameters | Handled like a shell | n/a | Today `~/.ssh/id_rsa` reaches the script literally (seen in the netmiko run). |
 | Interpreter picker | Lists project venvs and system interpreters | n/a | Phase 1 already defaults to the project root's venv. Add a picker listing it, others beside the script, and those on `PATH`, and check each for debugpy with `-c "import debugpy"`. Offer `pip install debugpy` when it's missing. |
 | Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. |

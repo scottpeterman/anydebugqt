@@ -107,6 +107,23 @@ bool Project::open(const QString &rootPath, QString *error) {
     interpreter = p.value("interpreter").toString();
     args = p.value("args").toString();
     exclude = p.contains("exclude") ? toStrings(p.value("exclude")) : defaultExcludes();
+    runConfigs.clear();
+    const QJsonObject run = p.value("run").toObject();
+    for (const QJsonValue &v : run.value("configs").toArray()) {
+        const QJsonObject o = v.toObject();
+        RunConfig c;
+        c.name = o.value("name").toString().trimmed();
+        const QString script = o.value("script").toString();
+        if (c.name.isEmpty() || script.isEmpty() || runIndex(c.name) >= 0) continue;
+        c.script = absolute(script);
+        c.args = o.value("args").toString();
+        const QString cwd = o.value("cwd").toString();
+        c.cwd = cwd.isEmpty() ? QString() : absolute(cwd);
+        c.interpreter = o.value("interpreter").toString();
+        runConfigs.append(c);
+    }
+    currentRun = run.value("current").toString();
+    if (runIndex(currentRun) < 0) currentRun.clear();
 
     openFiles.clear();
     for (const QJsonValue &v : w.value("openFiles").toArray()) {
@@ -136,9 +153,17 @@ bool Project::save(QString *error) const {
     if (root_.isEmpty()) return false;
     bool ok = true;
     if (projectReadable_) {
+        QJsonArray configs;
+        for (const RunConfig &c : runConfigs) {
+            QJsonObject o{{"name", c.name}, {"script", relative(c.script)}, {"args", c.args}};
+            if (!c.cwd.isEmpty()) o.insert("cwd", relative(c.cwd));
+            if (!c.interpreter.trimmed().isEmpty()) o.insert("interpreter", c.interpreter);
+            configs.append(o);
+        }
         QJsonObject p{{"version", kFormat},
                       {"interpreter", interpreter},
                       {"args", args},
+                      {"run", QJsonObject{{"current", currentRun}, {"configs", configs}}},
                       {"exclude", toArray(exclude)}};
         ok &= writeJson(settingsDir() + "/project.json", p, error);
     }
@@ -175,6 +200,77 @@ QString Project::detectedPython() const {
 QString Project::effectivePython() const {
     const QString i = interpreter.trimmed();
     if (i.isEmpty()) return detectedPython();
+    return resolveInterpreter(i);
+}
+
+QString Project::effectivePython(const RunConfig &c) const {
+    const QString i = c.interpreter.trimmed();
+    return i.isEmpty() ? effectivePython() : resolveInterpreter(i);
+}
+
+QString Project::effectiveCwd(const RunConfig &c) const {
+    return c.cwd.isEmpty() ? root_ : c.cwd;
+}
+
+int Project::runIndex(const QString &n) const {
+    if (n.isEmpty()) return -1;
+    for (int i = 0; i < runConfigs.size(); ++i)
+        if (runConfigs[i].name == n) return i;
+    return -1;
+}
+
+int Project::runIndexForScript(const QString &script) const {
+    const QString s = DebugSession::normalizePath(script);
+    for (int i = 0; i < runConfigs.size(); ++i)
+        if (DebugSession::normalizePath(runConfigs[i].script) == s) return i;
+    return -1;
+}
+
+QString Project::uniqueRunName(const QString &base) const {
+    const QString b = base.trimmed().isEmpty() ? QStringLiteral("Unnamed") : base.trimmed();
+    if (runIndex(b) < 0) return b;
+    for (int n = 2;; ++n) {
+        const QString c = QStringLiteral("%1 (%2)").arg(b).arg(n);
+        if (runIndex(c) < 0) return c;
+    }
+}
+
+int Project::ensureRunConfig(const QString &script, const QString &a) {
+    const int i = runIndexForScript(script);
+    if (i >= 0) return i;
+    RunConfig c;
+    c.name = uniqueRunName(QFileInfo(script).completeBaseName());
+    c.script = DebugSession::normalizePath(script);
+    c.args = a;
+    runConfigs.append(c);
+    return runConfigs.size() - 1;
+}
+
+bool Project::renamePath(const QString &from, const QString &to) {
+    const QString f = QDir::cleanPath(from);
+    const QString prefix = f + QLatin1Char('/');
+    const QString t = QDir::cleanPath(to);
+    const auto moved = [&](QString &p) {
+        if (p.isEmpty()) return false;
+        if (p == f) {
+            p = t;
+            return true;
+        }
+        if (p.startsWith(prefix)) {
+            p = t + p.mid(f.size());
+            return true;
+        }
+        return false;
+    };
+    bool any = false;
+    for (RunConfig &c : runConfigs) {
+        any |= moved(c.script);
+        any |= moved(c.cwd);
+    }
+    return any;
+}
+
+QString Project::resolveInterpreter(const QString &i) const {
     // A bare name ("python3.12") is looked up on PATH by the session; only a
     // path with a separator in it is the project's to resolve.
     const bool hasSep = i.contains(QLatin1Char('/')) || i.contains(QLatin1Char('\\'));

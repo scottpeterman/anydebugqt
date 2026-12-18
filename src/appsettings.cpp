@@ -57,10 +57,58 @@ bool readToolsPython(const QJsonObject &root, QString *out, QString *error) {
         return false;
     }
     QString v = py.toString().trimmed();
-    if (v == QLatin1String("~") || v.startsWith(QLatin1String("~/")))
+    // A control character is never part of an interpreter path. It comes from
+    // a Windows path written with single backslashes whose escapes happen to
+    // be legal JSON: "C:\tools\new\python.exe" reads as a tab and a newline.
+    for (const QChar c : v) {
+        if (c.unicode() < 0x20) {
+            *error = QStringLiteral("tools.python has a control character in it; write a Windows "
+                                    "path with / or with doubled backslashes (C:/Python312/python.exe)");
+            return false;
+        }
+    }
+    if (v == QLatin1String("~") || v.startsWith(QLatin1String("~/")) ||
+        v.startsWith(QLatin1String("~\\")))
         v = QDir::homePath() + v.mid(1);
     *out = v;
     return true;
+}
+
+// JSON wants a backslash doubled, and a Windows path pasted from Explorer has
+// single ones. Qt's parser does not reject "C:\Users\me\..." -- \U is not a
+// JSON escape, and Qt quietly drops the backslash -- so tools.python became
+// "C:Usersme..." and the language server failed on a path that does not exist.
+// A file with any escape JSON does not have is therefore read with every
+// backslash that is not already \\ or \" taken literally. A file whose escapes
+// are all legal is read exactly as written.
+bool hasNonJsonEscape(const QByteArray &in) {
+    for (int i = 0; i + 1 < in.size(); ++i) {
+        if (in.at(i) != '\\') continue;
+        const char next = in.at(i + 1);
+        if (!QByteArrayLiteral("\"\\/bfnrtu").contains(next)) return true;
+        ++i;  // a legal pair, \\ included: skip its second character
+    }
+    return false;
+}
+
+QByteArray literalBackslashes(const QByteArray &in) {
+    QByteArray out;
+    out.reserve(in.size() + 16);
+    for (int i = 0; i < in.size(); ++i) {
+        const char c = in.at(i);
+        if (c != '\\') {
+            out.append(c);
+            continue;
+        }
+        const char next = i + 1 < in.size() ? in.at(i + 1) : '\0';
+        if (next == '\\' || next == '"') {
+            out.append(c).append(next);
+            ++i;
+        } else {
+            out.append("\\\\");
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -108,8 +156,10 @@ bool AppSettings::load(QString *error) {
         if (error) *error = err;
         return false;
     }
+    const QByteArray raw = f.readAll();
     QJsonParseError pe{};
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
+    const QJsonDocument doc =
+        QJsonDocument::fromJson(hasNonJsonEscape(raw) ? literalBackslashes(raw) : raw, &pe);
     if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
         err = pe.error != QJsonParseError::NoError
                   ? QStringLiteral("%1 does not parse: %2 at offset %3")

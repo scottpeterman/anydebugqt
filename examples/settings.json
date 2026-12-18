@@ -1,0 +1,19 @@
+{
+    "fonts": {
+        "editor": {
+            "family": "",
+            "size": 14
+        },
+        "terminal": {
+            "family": "",
+            "size": 14
+        },
+        "ui": {
+            "family": "",
+            "size": 14
+        }
+    },
+    "tools": {
+        "python": "~/.anydebug/tools/bin/python"
+    }
+}

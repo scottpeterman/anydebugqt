@@ -225,3 +225,7 @@ __marimo__/
 # Packaging build directories (scripts/bundle-*.sh)
 build-linux/
 build-mac/
+
+# examples/: per-machine venvs and project state
+examples/*/venv/
+examples/*/.anydebugqt/

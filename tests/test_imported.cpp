@@ -44,7 +44,7 @@ struct ImportRun {
         QProcess mk;
         mk.start(testPython(), {"-m", "venv", "--without-pip", dir + "/venv"});
         if (!mk.waitForFinished(60000) || mk.exitCode() != 0) return;
-        settings.write(QStringLiteral("{\"tools\": {\"python\": \"%1\"}}").arg(testPython()).toUtf8());
+        settings.write(toolsJson(testPython()));
         qputenv("SHELL", "/bin/sh");
         w = new MainWindow();
         w->resize(1280, 820);

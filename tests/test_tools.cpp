@@ -87,9 +87,6 @@ QString unquote(QString v) {
     return v;
 }
 
-QByteArray toolsJson(const QString &python) {
-    return QStringLiteral("{\"tools\": {\"python\": \"%1\"}}").arg(python).toUtf8();
-}
 
 MainWindow *makeWindow() {
     qputenv("SHELL", "/bin/sh");

@@ -55,7 +55,7 @@ struct LibraryRun {
         put(libmod, "def work(n):\n    doubled = n * 2\n    return doubled + 1\n");
         script = QDir(root.path()).canonicalPath() + "/main.py";
         put(script, "import libmod\nx = libmod.work(2)\nprint(\"result\", x)\n");
-        settings.write(QStringLiteral("{\"tools\": {\"python\": \"%1\"}}").arg(testPython()).toUtf8());
+        settings.write(toolsJson(testPython()));
         qputenv("SHELL", "/bin/sh");
         w = new MainWindow();
         w->resize(1280, 820);

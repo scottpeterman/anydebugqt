@@ -71,7 +71,7 @@ struct Window {
     EditorWidget *main = nullptr, *help = nullptr;
     bool ok = false;
     Window() {
-        settings.write(QStringLiteral("{\"tools\": {\"python\": \"%1\"}}").arg(testPython()).toUtf8());
+        settings.write(toolsJson(testPython()));
         qputenv("SHELL", "/bin/sh");
         w = new MainWindow();
         w->resize(1280, 820);

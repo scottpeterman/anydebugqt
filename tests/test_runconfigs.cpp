@@ -346,3 +346,47 @@ TEST(runconfigs_screenshot) {
     pump(300);
     dlg.grab().save(shot + "-runconfigs-dialog.png");
 }
+
+// --- toolbar icons ------------------------------------------------------------------
+
+#include <QToolBar>
+#include <QToolButton>
+
+TEST(the_toolbar_shows_icons_with_names_and_keys_in_tooltips) {
+    Window run;
+    CHECK(run.ok);
+    if (!run.ok) return;
+    auto *tb = run.w->findChild<QToolBar *>("debugToolbar");
+    CHECK(tb->toolButtonStyle() == Qt::ToolButtonIconOnly);
+    for (const char *name : {"start", "pause", "stop", "stepOver", "stepInto", "stepOut",
+                             "toggleBreakpoint", "runInTerminal"}) {
+        QAction *a = run.action(name);
+        CHECK(a && !a->icon().isNull());
+        if (a) CHECK(!a->icon().pixmap(QSize(18, 18)).isNull());
+    }
+    CHECK(run.action("stepInto")->toolTip().startsWith("Step Into ("));
+    CHECK(run.action("start")->toolTip().startsWith("Start ("));
+
+    // Paused: Start becomes Continue, icon and tooltip with it.
+    const qint64 startKey = run.action("start")->icon().pixmap(QSize(18, 18)).toImage().cacheKey();
+    run.w->toggleBreakpoint(run.help, 1);
+    run.w->openPath(run.tree.main);
+    run.action("start")->trigger();
+    CHECK(waitFor([&] { return run.stoppedAt(run.help, 1); }, 30000));
+    CHECK(run.action("start")->toolTip().startsWith("Continue ("));
+    CHECK(run.action("start")->icon().pixmap(QSize(18, 18)).toImage().cacheKey() != startKey);
+
+    // ANYDEBUG_SHOT=/tmp/shot writes -toolbar-paused.png, -toolbar-idle.png
+    // and -toolbar-dark.png.
+    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    if (shot.isEmpty()) return;
+    pump(200);
+    tb->grab().save(shot + "-toolbar-paused.png");
+    run.stop();
+    pump(200);
+    tb->grab().save(shot + "-toolbar-idle.png");
+    run.w->setAppearance(appearance::Mode::Dark);
+    pump(300);
+    tb->grab().save(shot + "-toolbar-dark.png");
+    run.w->setAppearance(appearance::Mode::Light);
+}

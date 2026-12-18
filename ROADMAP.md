@@ -4,6 +4,8 @@ PyCharm's debugger is the reference for how anydebugqt should feel. With anyterm
 
 Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phases 1 (projects and recents) and 2 (the bottom panel) are built and tested in the sandbox; not yet tried on the Mac.
 
+Next, in this order: Phase 10 (editor basics: the file watcher first, then the Edit menu, context menu and Find), then Phase 11 (new project and interpreters), then the rest of Phase 7. The debugger works; these are what make it usable all day without another editor open beside it.
+
 ## Phase 1: Projects and recents (done)
 
 Make testing easier first: open a folder as a project, and get straight back to recent files and projects. VS Code (`.vscode/`) and PyCharm (`.idea/`) both work this way.
@@ -136,7 +138,7 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 |---|---|---|---|
 | Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Done for scripts: the toolbar box, Current File, Edit Configurations, `run` in `project.json`. Environment variables and modules are left. |
 | `~` and quoting in parameters | Handled like a shell | n/a | Today `~/.ssh/id_rsa` reaches the script literally (seen in the netmiko run). |
-| Interpreter picker | Lists project venvs and system interpreters | n/a | Phase 1 already defaults to the project root's venv. Add a picker listing it, others beside the script, and those on `PATH`, and check each for debugpy with `-c "import debugpy"`. Offer `pip install debugpy` when it's missing. |
+| Interpreter picker | Lists project venvs and system interpreters | n/a | Moved to Phase 11, with New Project. Run configurations get it for their Interpreter field. |
 | Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. |
 | Django, Flask, pytest | Run configuration types | launch `django: true`, `jinja: true`, or `module: pytest` | Later. |
 
@@ -155,6 +157,42 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 - GitHub Actions: build and test on Linux, with debugpy installed in the runner. Package on all three platforms, following the anyfileqt and anyeditqt workflows.
 - App icon.
 - 0.2.0 when Phases 1 to 3 are in. Notarization if the app is distributed beyond your own machines.
+
+## Phase 10: Editor basics
+
+Most of this exists in anyeditqt's own app (`app/findbar.*`, its Edit menu and tests) or in its core (`aced::Search`: regex, case, whole word). The work is porting it into this window, not writing it.
+
+| Feature | PyCharm / VS Code | Notes |
+|---|---|---|
+| Reload files changed on disk | Both reload silently when the buffer is clean, ask when it is not | First, because it is the only item here that loses work. Today a tab keeps its old text after `git pull` or `git checkout`, and Save writes it back over the new file. A `QFileSystemWatcher` on open files (the tree already uses one): reload a clean buffer in place and keep the caret and breakpoints by line; for a modified one, a bar like the library bar with Reload / Keep Mine. A deleted file marks its tab. |
+| Edit menu | Undo, Redo, Cut, Copy, Paste, Select All | anyeditqt's widget has the operations and the keys; the menu entries are missing, so on Linux nothing shows they exist. Also Indent / Unindent, Toggle Comment (Cmd+/, `# ` per line), Duplicate Line, Go to Line (Cmd+L / Ctrl+G). |
+| Editor context menu | Right-click in the text | `EditorWidget::contextMenuRequested` already fires. Cut, Copy, Paste; then the debugger's: Toggle Breakpoint, Evaluate Expression (the selection), Add to Watches, Run to Cursor (Phase 6); then the language server's: Go to Definition, Find References; then Debug '<file>'. Entries that cannot apply are disabled, not hidden. The marker lane keeps its own menu (Phase 5's breakpoint properties). |
+| Find / Replace in file | Cmd+F, Cmd+R | Port anyeditqt's `FindBar` under the tabs: all matches painted, Enter / Shift+Enter, regex, case, whole word, Replace / Replace All as one undo step. Find Next / Previous (F3 / Shift+F3, Cmd+G on a Mac). Starts from the selection. |
+| Find in Files | Cmd+Shift+F | Searches the project in a worker thread and lists matches in a Find tab in the bottom panel, grouped by file, the way References is. Skips what the tree excludes (`venv`, `.venv`, `.git`, `__pycache__`... from `project.json`), plus any folder with a `pyvenv.cfg` in it whatever its name, plus binary files (a NUL in the first 8 KB) and files over a size limit. Regex, case, whole word, and a file mask (`*.py`). Replace in Files later, with a preview. |
+| Go to File | Shift Shift / Cmd+Shift+O; Cmd+P | A popup that fuzzy-matches project file names, the same exclusions as Find in Files. Recent files first. |
+| Tab menu | Close Others, Close All, Close to the Right, Reopen Closed Tab | Right-click on a tab, and Cmd+Shift+T for reopen. |
+| Structure | Structure tool window; Outline | `textDocument/documentSymbol` from jedi-language-server: classes, functions and methods of the current file in a dock or a popup, click to jump. |
+
+## Phase 11: New project and interpreters
+
+Takes over Phase 7's interpreter picker. debugpy and jedi-language-server stay in the tools interpreter; nothing here installs them into a project venv.
+
+| Feature | PyCharm / VS Code | Notes |
+|---|---|---|
+| File → New Project | New Project dialog: location, interpreter, new or existing environment | Location and name; base interpreter from the picker below; "create a venv in the project" (default, `venv/`) or "use this interpreter as is"; install from `requirements.txt` if the folder has one; optional `git init` with a Python `.gitignore` (venv, `__pycache__`, `.anydebugqt/workspace.json`); optional `main.py`, made the first run configuration. Then opens it as the project. |
+| Interpreter picker | Add Interpreter: lists system, pyenv, Homebrew, conda interpreters | Finds candidates on `PATH`, in `~/.pyenv/versions`, `/opt/homebrew/bin`, `/usr/local/bin`, `/Library/Frameworks/Python.framework`, uv's managed Pythons (`~/.local/share/uv/python`), and venvs in and beside the project. Shows each one's version (`-c "import sys; print(sys.version)"`, run off the GUI thread). Replaces typing a path into the Python box, which stays for anything not found. |
+| Create venv for an open folder | PyCharm offers it when a folder has `requirements.txt` and no interpreter | When a project opens with `requirements.txt` or `pyproject.toml` and no venv, a bar offers Create venv. Same code as New Project. |
+| Package output | Shown in a run window | `python -m venv` and `pip install` run in a terminal tab (Phase 2), so progress and errors are where you can read and answer them. uv instead of pip when it is on `PATH`, as an option. |
+| Packages view | Python Packages tool window | Later: `pip list --format json` for the project interpreter, with install / uninstall. |
+
+## Phase 12: Settings and polish
+
+| Feature | Notes |
+|---|---|
+| Settings dialog | A UI over `~/.anydebug/settings.json`: the three fonts, the tools interpreter (with the picker from Phase 11), appearance. The file stays the source of truth; the dialog writes it and the watcher applies it. |
+| Font zoom | Cmd+= / Cmd+- / Cmd+0 for the editor, as anyeditqt has. Saved to `fonts.editor.size`. |
+| Word wrap, whitespace, rulers | View menu toggles; a ruler at 79/88/100 from settings. anyeditqt has wrap. |
+| Git in the gutter | Later: lines changed since HEAD marked in the lane, the branch in the status bar. `git diff --no-color -U0` per file on save. |
 
 ## Known issues
 

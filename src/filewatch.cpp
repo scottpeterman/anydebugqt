@@ -8,6 +8,13 @@
 #include <QFileSystemWatcher>
 #include <utility>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
 QString folderOf(const QString &path) { return QFileInfo(path).absolutePath(); }
@@ -30,6 +37,31 @@ FileWatch::FileWatch(QObject *parent) : QObject(parent) {
 
 FileWatch::State FileWatch::probe(const QString &path) {
     State s;
+#ifdef Q_OS_WIN
+    // QFile opens without FILE_SHARE_DELETE, and while any handle lacks it
+    // the file cannot be renamed over or deleted: a safe save by another
+    // editor fails, and git stops with "Unlink of file failed. Should I try
+    // again?". The read is brief, but it runs exactly when another program is
+    // writing the file. So the file is read through a handle that shares
+    // everything, which never stands in anyone's way.
+    const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+    HANDLE h = CreateFileW(native.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        s.exists = QFileInfo::exists(path);
+        return s;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    static char buf[64 * 1024];
+    DWORD n = 0;
+    while (ReadFile(h, buf, DWORD(sizeof buf), &n, nullptr) && n > 0)
+        hash.addData(QByteArrayView(buf, qsizetype(n)));
+    CloseHandle(h);
+    s.exists = true;
+    s.hash = hash.result();
+    return s;
+#else
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         // Unreadable but present (a permissions change) is not "deleted".
@@ -41,6 +73,7 @@ FileWatch::State FileWatch::probe(const QString &path) {
     h.addData(&f);
     s.hash = h.result();
     return s;
+#endif
 }
 
 void FileWatch::watch(const QString &path) {

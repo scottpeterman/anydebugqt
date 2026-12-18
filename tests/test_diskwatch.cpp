@@ -50,11 +50,13 @@ void write(const QString &path, const QByteArray &text) {
 
 // What git and most editors do: a new file renamed over the old one, so the
 // old inode (and an inotify watch on it) is gone.
-void replace(const QString &path, const QByteArray &text) {
+// False if the save failed: on Windows, a handle without FILE_SHARE_DELETE
+// held by the watcher would make exactly this fail.
+bool replace(const QString &path, const QByteArray &text) {
     QSaveFile f(path);
-    f.open(QIODevice::WriteOnly);
+    if (!f.open(QIODevice::WriteOnly)) return false;
     f.write(text);
-    f.commit();
+    return f.commit();
 }
 
 QByteArray lines(int n) {
@@ -105,13 +107,13 @@ TEST(filewatch_reports_outside_changes_but_not_its_own_saves) {
     CHECK_EQ(changed.at(0), f);
 
     // Replaced through a rename, twice: the second shows the watch came back.
-    replace(f, "replaced\n");
+    CHECK(replace(f, "replaced\n"));
     CHECK(waitFor([&] { return changed.count() == 2; }, 3000));
-    replace(f, "replaced again\n");
+    CHECK(replace(f, "replaced again\n"));
     CHECK(waitFor([&] { return changed.count() == 3; }, 3000));
 
     // Deleted, then back.
-    QFile::remove(f);
+    CHECK(QFile::remove(f));
     CHECK(waitFor([&] { return removed.count() == 1; }, 3000));
     write(f, "back\n");
     CHECK(waitFor([&] { return changed.count() == 4; }, 3000));
@@ -288,7 +290,7 @@ TEST(disk_a_replaced_file_reloads_every_time) {
     EditorWidget *ed = w.openPath(f);
     for (int i = 1; i <= 3; ++i) {
         const QByteArray text = "v = " + QByteArray::number(i) + "\n";
-        replace(f, text);
+        CHECK(replace(f, text));
         CHECK(waitFor([&] { return ed->text() == QString::fromUtf8(text); }, 3000));
     }
 }

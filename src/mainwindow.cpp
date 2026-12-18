@@ -352,8 +352,13 @@ void MainWindow::buildActions() {
     docAct->setShortcut(QKeySequence(Qt::Key_F1));  // PyCharm's, on a Mac
     backAct_ = nav->addAction(tr("&Back"), this, [this] { navigateBack(); });
     backAct_->setObjectName("navigateBack");
-    // Cmd+[ on a Mac, Alt+Left elsewhere.
-    backAct_->setShortcuts(QKeySequence::keyBindings(QKeySequence::Back));
+    // Cmd+[ on a Mac, Alt+Left elsewhere. NOT bare Backspace: Qt's Back on
+    // Windows includes it (Explorer's binding), and as a window shortcut it
+    // took every Backspace from the editor -- "Nowhere to go back to" instead
+    // of deleting a character.
+    QList<QKeySequence> backKeys = QKeySequence::keyBindings(QKeySequence::Back);
+    backKeys.removeAll(QKeySequence(Qt::Key_Backspace));
+    backAct_->setShortcuts(backKeys);
     nav->addSeparator();
     QAction *restartLs = nav->addAction(tr("Restart &Language Server"), this, [this] {
         lang_.client()->stop();

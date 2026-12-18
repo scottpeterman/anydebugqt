@@ -3,6 +3,8 @@
 // The window driven the way a user drives it -- lane clicks, the F-key
 // actions, the watch box -- against a real debugpy, checking what ends up in
 // the editor and the docks.
+#include <cstdio>
+
 #include <QAction>
 #include <QFile>
 #include <QLineEdit>
@@ -265,4 +267,24 @@ TEST(log_debugger_traffic_shows_the_dap_messages_in_their_own_tab) {
     action(w, "logTraffic")->setChecked(false);  // not left on for later cases
     CHECK(w->bottomPanel()->indexOf(w->debugLogView()) < 0);
     finish(w);
+}
+
+// Editing keys belong to the editor. A window-level shortcut on one of them
+// takes it from every editor in the window: Qt's standard Back binding on
+// Windows includes bare Backspace, and Navigate > Back made Backspace print
+// "Nowhere to go back to" instead of deleting. Checked on every platform, so
+// the Windows run is the one that would catch it.
+TEST(no_action_takes_an_editing_key_from_the_editor) {
+    MainWindow w;
+    const QList<QKeySequence> editing{QKeySequence(Qt::Key_Backspace), QKeySequence(Qt::Key_Delete),
+                                      QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Tab)};
+    for (QAction *a : w.findChildren<QAction *>()) {
+        for (const QKeySequence &k : a->shortcuts()) {
+            if (editing.contains(k)) {
+                std::fprintf(stderr, "    %s has %s\n", qUtf8Printable(a->objectName()),
+                             qUtf8Printable(k.toString()));
+                CHECK(false);
+            }
+        }
+    }
 }

@@ -421,15 +421,24 @@ echo "    ${APPS}/anydebugqt.desktop"
 if [[ "${1:-}" == "--tools" ]]; then
     TOOLS="${HOME}/.anydebug/tools"
     SETTINGS="${ANYDEBUG_SETTINGS:-${HOME}/.anydebug/settings.json}"
-    if [[ ! -x "${TOOLS}/bin/python" ]]; then
+    # Debian and Ubuntu split ensurepip out of Python: without python3-venv,
+    # `python3 -m venv` still exists but leaves a venv with no pip in it.
+    # Asked first, so that half-made venv is never created.
+    if ! python3 -c "import ensurepip" >/dev/null 2>&1; then
+        echo "python3 has no ensurepip, so it cannot make a venv with pip in it." >&2
+        echo "On Ubuntu or Debian: sudo apt install python3-venv" >&2
+        exit 1
+    fi
+    # A venv without pip is one an earlier run left half-made: made again.
+    if [[ ! -x "${TOOLS}/bin/python" ]] || ! "${TOOLS}/bin/python" -m pip --version >/dev/null 2>&1; then
         echo
         echo "making ${TOOLS}"
-        python3 -m venv "${TOOLS}" || {
+        python3 -m venv --clear "${TOOLS}" || {
             echo "python3 -m venv failed. On Ubuntu or Debian: sudo apt install python3-venv" >&2
             exit 1
         }
     fi
-    "${TOOLS}/bin/pip" install --quiet --upgrade debugpy jedi-language-server
+    "${TOOLS}/bin/python" -m pip install --quiet --upgrade debugpy jedi-language-server
     "${TOOLS}/bin/python" -c "import debugpy, jedi_language_server; print('    debugpy', debugpy.__version__)"
     # settings.json: set tools.python, keeping everything else in the file.
     # A file that does not parse is left alone, as the app itself does.

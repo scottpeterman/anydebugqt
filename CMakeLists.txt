@@ -203,6 +203,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_language.cpp
         tests/test_assist.cpp
         tests/test_readme.cpp
+        tests/test_tools.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTimer>
@@ -58,7 +59,8 @@ void LspClient::setState(State s) {
     Q_EMIT stateChanged(s);
 }
 
-void LspClient::start(const QString &python, const QString &rootDir) {
+void LspClient::start(const QString &python, const QString &rootDir,
+                      const QString &environment) {
     if (process_.state() != QProcess::NotRunning) {
         stopping_ = true;  // its end is expected, not a failure
         process_.kill();
@@ -66,6 +68,7 @@ void LspClient::start(const QString &python, const QString &rootDir) {
     }
     failAll(tr("language server restarted"));
     python_ = python;
+    environment_ = environment == python ? QString() : environment;
     root_ = rootDir;
     buffer_.clear();
     stderrTail_.clear();
@@ -73,6 +76,15 @@ void LspClient::start(const QString &python, const QString &rootDir) {
     capabilities_ = {};
     encoding_ = QStringLiteral("utf-16");
     stopping_ = false;
+    // With a tools interpreter, a project interpreter that is not there does
+    // not stop the server from starting: Jedi fails every request instead and
+    // the status bar says "Python LS" over a server that answers nothing. Say
+    // so up front, as a missing jedi-language-server is.
+    if (!environment_.isEmpty() && !QFileInfo(environment_).isExecutable()) {
+        lastError_ = tr("the project interpreter %1 was not found").arg(environment_);
+        setState(State::Failed);
+        return;
+    }
     setState(State::Starting);
 
     process_.setWorkingDirectory(rootDir);
@@ -97,21 +109,24 @@ void LspClient::start(const QString &python, const QString &rootDir) {
          }},
         {"window", QJsonObject{{"workDoneProgress", false}}},
     };
-    const QJsonObject params{
+    QJsonObject params{
         {"processId", static_cast<qint64>(QCoreApplication::applicationPid())},
         {"clientInfo", QJsonObject{{"name", "anydebugqt"}}},
         {"rootUri", uriForPath(rootDir)},
         {"workspaceFolders",
          QJsonArray{QJsonObject{{"uri", uriForPath(rootDir)}, {"name", QDir(rootDir).dirName()}}}},
         {"capabilities", caps},
-        // jedi-language-server's own options: diagnostics as the file is
-        // edited, not only on save.
-        {"initializationOptions",
-         QJsonObject{{"diagnostics", QJsonObject{{"enable", true},
+    };
+    // jedi-language-server's own options: diagnostics as the file is edited,
+    // not only on save; and, under a tools interpreter, the project's
+    // environment for Jedi to read.
+    QJsonObject init{{"diagnostics", QJsonObject{{"enable", true},
                                                  {"didOpen", true},
                                                  {"didChange", true},
-                                                 {"didSave", true}}}}},
-    };
+                                                 {"didSave", true}}}};
+    if (!environment_.isEmpty())
+        init.insert("workspace", QJsonObject{{"environmentPath", environment_}});
+    params.insert("initializationOptions", init);
     const int id = nextId_++;
     pending_.insert(id, [this](const QJsonValue &result, const QJsonObject &error) {
         if (!error.isEmpty()) {
@@ -242,7 +257,7 @@ void LspClient::onFinished(int exitCode, QProcess::ExitStatus status) {
     const bool expected = stopping_;
     stopping_ = false;
     if (!expected) {
-        // The usual cause: the project's Python has no jedi-language-server.
+        // The usual cause: the server's Python has no jedi-language-server.
         const QString tail = QString::fromUtf8(stderrTail_);
         if (tail.contains(QLatin1String("No module named 'jedi_language_server'")) ||
             tail.contains(QLatin1String("No module named jedi_language_server")))

@@ -112,6 +112,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     QApplication::setFont(AppSettings::resolve(settings_.uiFontSpec(), baseUiFont_));
     connect(&settings_, &AppSettings::changed, this, [this] {
         applyFonts();
+        // A new tools interpreter takes over the language server at once; the
+        // debugger picks it up at the next run.
+        if (settings_.toolsPython() != lspToolsPython_ &&
+            lang_.state() != LspClient::State::Stopped)
+            restartLanguageServer();
         statusBar()->showMessage(tr("Settings reloaded"), 4000);
     });
     connect(&settings_, &AppSettings::loadFailed, this, [this](const QString &m) {
@@ -362,8 +367,9 @@ void MainWindow::buildActions() {
     pythonEdit_ = new QLineEdit(tb);
     pythonEdit_->setObjectName("python");
     pythonEdit_->setPlaceholderText(session_.python());
-    pythonEdit_->setToolTip(tr("Interpreter to run the script with. debugpy must be "
-                               "importable from it."));
+    pythonEdit_->setToolTip(tr("Interpreter to run the script with. debugpy and "
+                               "jedi-language-server come from tools.python in "
+                               "settings.json when it is set, otherwise from this one."));
     pythonEdit_->setMaximumWidth(220);
     tb->addWidget(pythonEdit_);
     tb->addWidget(new QLabel(tr("  Args: "), tb));
@@ -1120,6 +1126,7 @@ void MainWindow::startOrContinue() {
         cwd = project_->root();
     }
     session_.setPython(python.isEmpty() ? defaultPython_ : python);
+    session_.setToolsPython(settings_.toolsPython());
     session_.setRunInTerminal(runInTermAct_->isChecked());
     const QString script = pathOf(ed);
     runScript_ = script;
@@ -1721,7 +1728,12 @@ void MainWindow::restartLanguageServer() {
     }
     if (python.isEmpty()) python = pythonEdit_->text().trimmed();
     if (python.isEmpty()) python = defaultPython_;
-    lang_.start(DebugSession::interpreterPath(python), root);
+    const QString project = DebugSession::interpreterPath(python);
+    lspToolsPython_ = settings_.toolsPython();
+    if (lspToolsPython_.isEmpty())
+        lang_.start(project, root);
+    else
+        lang_.start(DebugSession::interpreterPath(lspToolsPython_), root, project);
     updateLanguageStatus();
 }
 
@@ -1757,8 +1769,12 @@ void MainWindow::updateLanguageStatus() {
     lspLabel_->setVisible(!text.isEmpty());
     lspLabel_->setToolTip(c->state() == LspClient::State::Failed
                               ? c->lastError()
-                              : tr("jedi-language-server under %1\nin %2")
-                                    .arg(c->python(), QDir::toNativeSeparators(c->rootDir())));
+                              : c->environment() == c->python()
+                              ? tr("jedi-language-server under %1\nin %2")
+                                    .arg(c->python(), QDir::toNativeSeparators(c->rootDir()))
+                              : tr("jedi-language-server under %1\nfor %2\nin %3")
+                                    .arg(c->python(), c->environment(),
+                                         QDir::toNativeSeparators(c->rootDir())));
     const int total = errors + warnings;
     const int i = panel_->indexOf(problems_);
     if (i >= 0)

@@ -54,7 +54,7 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 
 ### Code intelligence
 
-jedi-language-server runs under the project's interpreter. Install it there with `pip install jedi-language-server`. Without it the editor and debugger work as before, the status bar says "Python LS: off", and the Console says why.
+jedi-language-server runs under the tools interpreter (`tools.python` in `settings.json`, see Requirements), or under the project's interpreter when that isn't set. Either way it reads the project's venv, so completion and Go to Definition reach its packages. Without it the editor and debugger work as before, the status bar says "Python LS: off", and the Console says why.
 
 - **Go to Definition:** F12, Cmd+B, or Cmd+click (Ctrl+click off the Mac). It reaches into the standard library and the venv's `site-packages`. Navigate → Back (Cmd+[ on a Mac, Alt+Left elsewhere) returns.
 - **Find References:** Shift+F12 or Option+F7: every use, by file, with each line's text, in a References tab. Double-click jumps.
@@ -78,19 +78,36 @@ jedi-language-server runs under the project's interpreter. Install it there with
       "ui":       { "family": "", "size": 13 },
       "editor":   { "family": "Menlo", "size": 14 },
       "terminal": { "family": "", "size": 12 }
-    }
+    },
+    "tools": { "python": "~/.anydebug/tools/bin/python" }
   }
   ```
+
+- **Tools interpreter:** `tools.python` in the same file is the Python that has debugpy and jedi-language-server (see Requirements). Saving a new one restarts the language server under it; the debugger uses it from the next run.
 
   A file that doesn't parse is reported in the Console and left as it is; the fonts already in use stay.
 
 ## Requirements
 
 - Qt 6.2 or later (Core, Gui, Widgets, Network) and CMake 3.21 or later
-- A Python interpreter with debugpy installed: `python3 -m pip install debugpy`
-- For the code intelligence, jedi-language-server in the same interpreter: `python3 -m pip install jedi-language-server`
+- debugpy and jedi-language-server, installed once in a tools venv of their own:
 
-Set the interpreter in the **Python** box on the toolbar. It defaults to `python3` (`python` on Windows). A virtualenv's interpreter works, and debugpy has to be installed in that venv. In a project with a `.venv/` or `venv/` in its root, that venv's interpreter is the default instead, shown greyed in the box. A relative path in the box (`.venv/bin/python`) is taken from the project root.
+```bash
+python3 -m venv ~/.anydebug/tools
+~/.anydebug/tools/bin/pip install debugpy jedi-language-server
+```
+
+Then set it in `~/.anydebug/settings.json` (View → Open Settings File):
+
+```json
+"tools": { "python": "~/.anydebug/tools/bin/python" }
+```
+
+Set the project's interpreter in the **Python** box on the toolbar. It defaults to `python3` (`python` on Windows). In a project with a `.venv/` or `venv/` in its root, that venv's interpreter is the default instead, shown greyed in the box. A relative path in the box (`.venv/bin/python`) is taken from the project root.
+
+The two are kept apart the way VS Code and PyCharm keep them: the script runs under the project's interpreter, and debugpy and the language server come from the tools venv, so a project's venv needs neither installed. debugpy's adapter runs under the tools interpreter and starts the script with its own copy of debugpy, by path; the language server reads the project's venv through Jedi. The project can be a different Python version from the tools, as long as debugpy supports it (3.8 and up for debugpy 1.8). debugpy's compiled speedups are built for the tools' Python version, so a project on another version runs under its pure-Python tracer, which can be slower in tight loops.
+
+With `tools.python` empty, both run under the project's interpreter as before, and then debugpy and jedi-language-server have to be installed in each project's venv.
 
 ## Raspberry Pi
 
@@ -117,10 +134,10 @@ cmake --build build -j2
 ./build/anydebugqt
 ```
 
-Then put `~/.venvs/anydebug/bin/python` in the Python box, or give each project its own `.venv` with debugpy and jedi-language-server in it, which is found by itself.
+Then set `"tools": { "python": "~/.venvs/anydebug/bin/python" }` in `~/.anydebug/settings.json`. Projects need nothing installed: a project's own `.venv` is found by itself, and otherwise the Python box names the interpreter to run.
 
 - **`-j2`, not `-j4`:** compiling anyeditqt and PCRE2 four at a time can run a 2 GB board out of memory. Expect the build to take a while on a Pi 4.
-- **A venv is required:** Bookworm's pip refuses system-wide installs (PEP 668), and the language server runs in the project's interpreter anyway.
+- **A venv is required for the tools:** Bookworm's pip refuses system-wide installs (PEP 668).
 - **`qt6-wayland`:** Bookworm's desktop is Wayland; without the plugin the app runs through XWayland.
 - **32-bit Raspberry Pi OS** has not been tried.
 
@@ -163,7 +180,7 @@ cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 
 The script builds `build-mac/anydebugqt.app` and deploys Qt into it with the `macdeployqt` from the same Qt the app linked against. It removes the build's absolute rpath to that Qt and ad-hoc signs the bundle. A smoke test then runs `--check` from inside the bundle, with dyld logging on, and fails unless both Qt and the grammar corpus load from inside the bundle. `--install` copies the bundle to /Applications and registers it, and Finder shows it as AnyDebug. `--zip` and `--dmg` write to `dist/`. Run `./scripts/bundle-mac.sh --help` for the options.
 
-Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. Each run prints the interpreter it used to the console (`[anydebugqt] python: ...`). To use a different one, put its full path in the Python box.
+Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. The same goes for `tools.python`. Each run prints the interpreter it used to the console (`[anydebugqt] python: ...`), and the tools interpreter when it is a different one (`[anydebugqt] debugpy from: ...`). To use a different one, put its full path in the Python box.
 
 Licence texts for everything the binary carries go into `Contents/Resources`; see `THIRD_PARTY_NOTICES.md`.
 
@@ -173,16 +190,17 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 95 cases in one binary:
+There are 101 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
 - Project tests: `.anydebugqt/` round trips, the tree (ported from anyfileqt's folder-tree cases, plus files and exclusions), recent lists, and the window restoring a project and debugging from the tree.
 - The bottom panel: terminal tabs on real shells, venv activation, and Run in Terminal answering `input()`.
 - `settings.json`: defaults, fonts applied live, a broken file left alone.
+- The tools interpreter: a project venv with neither debugpy nor jedi-language-server installed is debugged (in the Console and in a terminal tab) and gets completion and definitions from its own packages, with both tools running from `tools.python`.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
-The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
+The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `ANYDEBUG_TARGET_PYTHON` to test a different Python version. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
 
 ## How it is put together
 
@@ -196,7 +214,7 @@ src/recents.*        File > Open Recent, in QSettings
 src/fsutil.*         natural sort and Reveal in Finder, taken from anyfileqt
 src/appearance.*     View > Appearance: System, Light, Dark, taken from anyeditqt
 src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodified
-src/appsettings.*    ~/.anydebug/settings.json: app, editor and terminal fonts, reloaded on save
+src/appsettings.*    ~/.anydebug/settings.json: fonts and the tools interpreter, reloaded on save
 src/evaluatedialog.* Debug > Evaluate Expression
 src/valueviewer.*    View Value, and the Quick Documentation window
 src/lspclient.*      LSP wire: jedi-language-server over stdio, JSON-RPC, initialize/shutdown
@@ -204,11 +222,11 @@ src/languageservice.* the editors' side of LSP: document sync, definition, refer
 src/codeassist.*     completion, signature help and hover
 ```
 
-The session runs `python -m debugpy.adapter` and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event. With Run in Terminal, debugpy instead sends a `runInTerminal` reverse request and the app starts debugpy's launcher in a terminal tab.
+The session runs `python -m debugpy.adapter` (under the tools interpreter when one is set) and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request, under the interpreter named in it (the project's), with debugpy loaded by path from the adapter's own install. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event. With Run in Terminal, debugpy instead sends a `runInTerminal` reverse request and the app starts debugpy's launcher in a terminal tab.
 
 debugpy differs from a plain reading of the DAP spec in one way, written up in `src/debugsession.h`: it answers `launch` (or `attach`) only after `configurationDone`, so the breakpoints have to be sent without waiting for that answer.
 
-The language server is jedi-language-server, started with the project's interpreter (`python -c "...cli()"`, since it has no `__main__`). It speaks LSP over stdin and stdout with the same Content-Length framing as DAP. UTF-8 positions are negotiated, so the editor's byte columns go over the wire unchanged, and every edit reaches it as an incremental change made straight from the editor's own change records.
+The language server is jedi-language-server, started with the tools interpreter, or the project's when none is set (`python -c "...cli()"`, since it has no `__main__`). Under the tools interpreter, `initialize` passes the project's interpreter as `workspace.environmentPath`, and Jedi reads that environment through a subprocess of it. It speaks LSP over stdin and stdout with the same Content-Length framing as DAP. UTF-8 positions are negotiated, so the editor's byte columns go over the wire unchanged, and every edit reaches it as an incremental change made straight from the editor's own change records.
 
 None of it needed changes to anyeditqt. The breakpoint, execution-arrow and line-band API is part of its `EditorWidget` (`addLineMarker`, `markerLaneClicked`, `lineMarkersChanged`, `addRowHighlight`), and the language features use what it already offers: a `Document` listener, `positionForPoint()`, the caret rectangle, and its undo manager.
 

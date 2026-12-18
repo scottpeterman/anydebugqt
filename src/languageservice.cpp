@@ -71,12 +71,15 @@ bool LanguageService::isPythonPath(const QString &path) {
            suffix == QLatin1String("pyi");
 }
 
-void LanguageService::start(const QString &python, const QString &rootDir) {
+void LanguageService::start(const QString &python, const QString &rootDir,
+                            const QString &environment) {
+    const QString env = environment.isEmpty() ? python : environment;
     if (client_.python() == python && client_.rootDir() == rootDir &&
+        client_.environment() == env &&
         (client_.state() == LspClient::State::Ready ||
          client_.state() == LspClient::State::Starting))
         return;
-    client_.start(python, rootDir);
+    client_.start(python, rootDir, environment);
 }
 
 void LanguageService::stop() { client_.stop(); }

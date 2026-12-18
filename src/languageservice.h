@@ -67,9 +67,12 @@ public:
     ~LanguageService() override;
 
     // (Re)starts the server for `rootDir` under `python` (a path or a bare
-    // name). Open editors are re-opened on it once it is ready. Nothing
-    // happens if both are what it already runs with and it has not failed.
-    void start(const QString &python, const QString &rootDir);
+    // name), reading packages from `environment` when that is given (see
+    // LspClient::start). Open editors are re-opened on it once it is ready.
+    // Nothing happens if all three are what it already runs with and it has
+    // not failed.
+    void start(const QString &python, const QString &rootDir,
+               const QString &environment = QString());
     void stop();
     LspClient *client() { return &client_; }
     LspClient::State state() const { return client_.state(); }

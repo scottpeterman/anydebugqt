@@ -81,10 +81,20 @@ public:
     explicit DebugSession(QObject *parent = nullptr);
     ~DebugSession() override;
 
-    // Interpreter to run. Needs debugpy importable. Default "python3", or
-    // "python" on Windows.
+    // Interpreter the SCRIPT runs under. Default "python3", or "python" on
+    // Windows. It needs debugpy importable only when no tools interpreter is
+    // set.
     void setPython(const QString &python);
     QString python() const { return python_; }
+
+    // Interpreter that runs the debug adapter (python -m debugpy.adapter),
+    // and so needs debugpy. Empty: python() runs it, as before. The adapter
+    // starts the script under python() and puts its own copy of debugpy into
+    // it by path, so the project's venv needs nothing installed -- the way
+    // VS Code runs its bundled debugpy. The two may be different Python
+    // versions within what that debugpy supports (3.8 and up for 1.8).
+    void setToolsPython(const QString &python) { toolsPython_ = python; }
+    QString toolsPython() const { return toolsPython_; }
 
     // Exception breakpoint filters debugpy offers: "raised", "uncaught",
     // "userUnhandled". Default {"uncaught"}.
@@ -191,6 +201,7 @@ private:
     int exitCode_ = 0;
     QString stderrTail_;       // last bit of stderr, for launch failures
     QString debugpyLogDir_;
+    QString toolsPython_;
     TerminalLauncher launcher_;
     bool runInTerminal_ = false;
     bool runningInTerminal_ = false;  // this run's choice, fixed at start()

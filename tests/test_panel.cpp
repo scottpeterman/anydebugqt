@@ -144,6 +144,12 @@ TEST(an_exited_shell_keeps_its_tab_with_the_exit_code) {
     auto *w = makeWindow();
     TerminalTab *t = w->newTerminal();
     if (!t) { CHECK(false); finish(w); return; }
+    // The shell has to be reading before "exit 3" is typed: on a macOS runner
+    // the login shell was still starting, and the tab saw exit code 0. The
+    // marker is computed so that only the shell's output matches, not the
+    // echo of what was typed.
+    t->send("echo ready-$((1+1))\r");
+    CHECK(shows(t, "ready-2"));
     t->send("exit 3\r");
     CHECK(waitFor([&] { return t->hasExited(); }, 10000));
     CHECK_EQ(t->exitCode(), 3);

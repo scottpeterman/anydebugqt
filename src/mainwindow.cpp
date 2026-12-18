@@ -116,6 +116,36 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     barLayout->addWidget(editAnyway);
     libraryBar_->hide();
     centralLayout->addWidget(libraryBar_);
+    // The file under the tab changed or went on disk. Same place and look as
+    // the library bar; the two never apply to one tab at once in practice,
+    // and if they do both show.
+    diskBar_ = new QFrame(central);
+    diskBar_->setObjectName("diskBar");
+    auto *diskLayout = new QHBoxLayout(diskBar_);
+    diskLayout->setContentsMargins(8, 4, 8, 4);
+    diskBarText_ = new QLabel(diskBar_);
+    diskBarText_->setObjectName("diskBarText");
+    diskBarText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    diskLayout->addWidget(diskBarText_, 1);
+    diskTake_ = new QPushButton(diskBar_);
+    diskTake_->setObjectName("diskTake");
+    diskKeep_ = new QPushButton(diskBar_);
+    diskKeep_->setObjectName("diskKeep");
+    connect(diskTake_, &QPushButton::clicked, this,
+            [this] { resolveDiskBar(currentEditor(), true); });
+    connect(diskKeep_, &QPushButton::clicked, this,
+            [this] { resolveDiskBar(currentEditor(), false); });
+    diskLayout->addWidget(diskTake_);
+    diskLayout->addWidget(diskKeep_);
+    diskBar_->hide();
+    centralLayout->addWidget(diskBar_);
+    connect(&fileWatch_, &FileWatch::changed, this, &MainWindow::onDiskChanged);
+    connect(&fileWatch_, &FileWatch::removed, this, &MainWindow::onDiskRemoved);
+    // Back at the front: check everything, as PyCharm syncs on activation.
+    connect(qApp, &QGuiApplication::applicationStateChanged, this,
+            [this](Qt::ApplicationState st) {
+                if (st == Qt::ApplicationActive) fileWatch_.recheckAll();
+            });
     tabs_ = new QTabWidget(central);
     tabs_->setDocumentMode(true);
     tabs_->setTabsClosable(true);
@@ -127,6 +157,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         updateTitle();
         updateActions();
         updateLibraryBar();
+        updateDiskBar();
         // The tree follows the editor, as PyCharm's Always Select Opened File.
         if (project_ && !restoring_)
             if (EditorWidget *ed = currentEditor()) tree_->revealPath(pathOf(ed));
@@ -827,6 +858,7 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     }
     ed->setMarkerLaneVisible(true);
     editors_.insert(key, ed);
+    fileWatch_.watch(key);
     // Cmd+click and diagnostic tooltips are read off the viewport.
     ed->viewport()->installEventFilter(this);
     lang_.addEditor(ed, key);
@@ -846,9 +878,8 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     connect(ed, &EditorWidget::markerLaneClicked, this,
             [this, ed](int row, Qt::KeyboardModifiers) { toggleBreakpoint(ed, row); });
     connect(ed, &EditorWidget::lineMarkersChanged, this, [this, ed] { onMarkersChanged(ed); });
-    connect(ed, &EditorWidget::modifiedChanged, this, [this, ed](bool m) {
-        const int i = tabs_->indexOf(ed);
-        if (i >= 0) tabs_->setTabText(i, QFileInfo(pathOf(ed)).fileName() + (m ? " *" : ""));
+    connect(ed, &EditorWidget::modifiedChanged, this, [this, ed](bool) {
+        updateTabLabel(ed);
         updateTitle();
     });
     updateActions();
@@ -864,11 +895,27 @@ void MainWindow::openDialog() {
 }
 
 bool MainWindow::saveEditor(EditorWidget *ed) {
+    const QString path = pathOf(ed);
+    if (diskConflict_.contains(ed)) {
+        // Keep Mine was never chosen: the file on disk is newer than this tab.
+        const auto b = QMessageBox::question(
+            this, tr("File changed on disk"),
+            tr("%1 has changed on disk since it was opened. Overwrite it with this tab's text?")
+                .arg(QFileInfo(path).fileName()),
+            QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (b != QMessageBox::Save) return false;
+    }
     QString err;
-    if (!ed->saveFile(pathOf(ed), &err)) {
+    if (!ed->saveFile(path, &err)) {
         appendConsole(tr("[anydebugqt] save failed: %1\n").arg(err), true);
         return false;
     }
+    fileWatch_.noteSaved(path);
+    diskConflict_.remove(ed);
+    diskDeleted_.remove(ed);
+    diskDeletedKept_.remove(ed);
+    updateTabLabel(ed);
+    updateDiskBar();
     lang_.editorSaved(ed);
     return true;
 }
@@ -891,6 +938,10 @@ void MainWindow::forceCloseEditor(EditorWidget *ed) {
     const QString path = pathOf(ed);
     bpDirty_.remove(ed);
     libraryEditors_.remove(ed);
+    diskConflict_.remove(ed);
+    diskDeleted_.remove(ed);
+    diskDeletedKept_.remove(ed);
+    fileWatch_.unwatch(path);
     editors_.remove(path);
     lang_.removeEditor(ed);
     assist_->detach(ed);
@@ -1079,14 +1130,13 @@ void MainWindow::onPathRenamed(const QString &from, const QString &to) {
             DebugSession::normalizePath(QDir::cleanPath(to) + m.first.mid(f.size()));
         editors_.remove(m.first);
         editors_.insert(newKey, m.second);
+        fileWatch_.unwatch(m.first);
+        fileWatch_.watch(newKey);
         lang_.renameEditor(m.second, newKey);
         session_.setBreakpoints(m.first, {});
         const int i = tabs_->indexOf(m.second);
-        if (i >= 0) {
-            tabs_->setTabText(i, QFileInfo(newKey).fileName() +
-                                     (m.second->isModified() ? " *" : ""));
-            tabs_->setTabToolTip(i, newKey);
-        }
+        if (i >= 0) tabs_->setTabToolTip(i, newKey);
+        updateTabLabel(m.second);
         // Its breakpoints, under the new name.
         bpDirty_.insert(m.second);
         bpTimer_.start();
@@ -1597,6 +1647,144 @@ void MainWindow::updateLibraryBar() {
                                    " QLabel#libraryBarText { color: #3d3000; }"));
     }
     libraryBar_->setVisible(show);
+}
+
+// --- files changed on disk -------------------------------------------------
+
+void MainWindow::updateTabLabel(EditorWidget *ed) {
+    const int i = tabs_->indexOf(ed);
+    if (i < 0) return;
+    QString text = QFileInfo(pathOf(ed)).fileName();
+    if (ed->isModified()) text += QStringLiteral(" *");
+    if (diskDeleted_.contains(ed)) text += tr(" (deleted)");
+    tabs_->setTabText(i, text);
+}
+
+void MainWindow::onDiskChanged(const QString &path) {
+    EditorWidget *ed = editorForPath(path);
+    if (!ed) return;
+    diskDeleted_.remove(ed);
+    diskDeletedKept_.remove(ed);
+    if (ed->isModified()) {
+        diskConflict_.insert(ed);
+        statusBar()->showMessage(
+            tr("%1 changed on disk; the tab has unsaved changes").arg(QFileInfo(path).fileName()),
+            5000);
+    } else {
+        diskConflict_.remove(ed);
+        reloadFromDisk(ed);
+    }
+    updateTabLabel(ed);
+    updateDiskBar();
+}
+
+void MainWindow::onDiskRemoved(const QString &path) {
+    EditorWidget *ed = editorForPath(path);
+    if (!ed) return;
+    // Nothing on disk to conflict with any more; the text in the tab is now
+    // the only copy, so it stays.
+    diskConflict_.remove(ed);
+    diskDeleted_.insert(ed);
+    diskDeletedKept_.remove(ed);
+    updateTabLabel(ed);
+    updateDiskBar();
+}
+
+bool MainWindow::reloadFromDisk(EditorWidget *ed) {
+    if (!ed) return false;
+    const QString path = pathOf(ed);
+    // openFile() clears markers and puts the caret at the top: note them by
+    // row first. The execution arrow is the session's, not the file's, but it
+    // belongs on the same line of the new text until the next stop moves it.
+    struct Mark {
+        int row;
+        LM kind;
+    };
+    QVector<Mark> marks;
+    for (LM k : {LM::Breakpoint, LM::UnverifiedBreakpoint, LM::DisabledBreakpoint,
+                 LM::ExecutionPoint})
+        for (int r : ed->lineMarkerRows(k)) marks.append({r, k});
+    const aced::Position caret = ed->cursor();
+    const int top = ed->firstVisibleRow();
+    const bool readOnly = ed->isReadOnly();
+    const QString mode = ed->mode();
+    QString err;
+    if (!ed->openFile(path, &err)) {
+        appendConsole(tr("[anydebugqt] cannot reload %1: %2\n").arg(path, err), true);
+        return false;
+    }
+    // openFile() picks the mode from the name again; keep whatever the tab had.
+    if (ed->mode() != mode) ed->setMode(mode);
+    ed->setReadOnly(readOnly);
+    const int rows = ed->document()->lineCount();
+    // A breakpoint past the new end is dropped rather than piled onto the
+    // last line, where it would stop somewhere nobody put it.
+    for (const Mark &m : marks)
+        if (m.row < rows) ed->addLineMarker(m.row, m.kind);
+    ed->setCursor(ed->document()->clamp(caret));
+    ed->scrollToRow(std::min(top, rows - 1));
+    fileWatch_.accept(path);
+    diskConflict_.remove(ed);
+    showDiagnosticBands(ed);
+    updateTabLabel(ed);
+    updateDiskBar();
+    statusBar()->showMessage(tr("Reloaded %1 from disk").arg(QFileInfo(path).fileName()), 4000);
+    return true;
+}
+
+void MainWindow::resolveDiskBar(EditorWidget *ed, bool takeDisk) {
+    if (!ed) return;
+    if (diskConflict_.contains(ed)) {
+        if (takeDisk) {
+            reloadFromDisk(ed);
+        } else {
+            // Keep Mine: the disk's version is now the one this tab knows
+            // about, so Save overwrites it without asking again.
+            diskConflict_.remove(ed);
+            fileWatch_.accept(pathOf(ed));
+        }
+    } else if (diskDeleted_.contains(ed)) {
+        if (takeDisk) {
+            // Close: what the file's deletion asked for. Unsaved edits still
+            // get closeTab()'s question.
+            const int i = tabs_->indexOf(ed);
+            if (i >= 0) closeTab(i);
+            return;
+        }
+        diskDeletedKept_.insert(ed);
+    }
+    updateTabLabel(ed);
+    updateDiskBar();
+}
+
+void MainWindow::updateDiskBar() {
+    if (!diskBar_) return;
+    EditorWidget *ed = currentEditor();
+    const bool conflict = ed && diskConflict_.contains(ed);
+    const bool deleted = ed && diskDeleted_.contains(ed) && !diskDeletedKept_.contains(ed);
+    if (conflict || deleted) {
+        const QString name = QDir::toNativeSeparators(pathOf(ed));
+        if (conflict) {
+            diskBarText_->setText(
+                tr("Changed on disk, and this tab has unsaved changes: %1").arg(name));
+            diskTake_->setText(tr("Reload"));
+            diskTake_->setToolTip(tr("Discard this tab's changes and load the file from disk"));
+            diskKeep_->setText(tr("Keep Mine"));
+            diskKeep_->setToolTip(tr("Keep this tab's text; Save will overwrite the file"));
+        } else {
+            diskBarText_->setText(tr("Deleted on disk: %1").arg(name));
+            diskTake_->setText(tr("Close"));
+            diskTake_->setToolTip(tr("Close the tab"));
+            diskKeep_->setText(tr("Keep"));
+            diskKeep_->setToolTip(tr("Keep the tab open; Save will recreate the file"));
+        }
+        diskBar_->setStyleSheet(
+            dark_ ? QStringLiteral("QFrame#diskBar { background: #4a3f14; }"
+                                   " QLabel#diskBarText { color: #f0e0a0; }")
+                  : QStringLiteral("QFrame#diskBar { background: #fff4c2; }"
+                                   " QLabel#diskBarText { color: #3d3000; }"));
+    }
+    diskBar_->setVisible(conflict || deleted);
 }
 
 void MainWindow::selectFrame(int index) {
@@ -2487,6 +2675,7 @@ void MainWindow::setAppearance(appearance::Mode m) {
 void MainWindow::applyEditorColors(bool dark) {
     dark_ = dark;
     updateLibraryBar();
+    updateDiskBar();
     applyToolIcons();
     palette_ = dark ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
     for (EditorWidget *ed : std::as_const(editors_)) ed->setEditorPalette(palette_);

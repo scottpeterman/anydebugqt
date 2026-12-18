@@ -26,6 +26,7 @@
 #include "appsettings.h"
 #include "codeassist.h"
 #include "evaluatedialog.h"
+#include "filewatch.h"
 #include "languageservice.h"
 #include "valueviewer.h"
 #include "debugsession.h"
@@ -39,6 +40,7 @@ class QDockWidget;
 class QMenu;
 class ProjectTree;
 class QLabel;
+class QPushButton;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -75,6 +77,21 @@ public:
     bool isLibraryEditor(acedqt::EditorWidget *ed) const { return libraryEditors_.contains(ed); }
     // The bar above the editor that says so, with its Edit Anyway button.
     QWidget *libraryBar() const { return libraryBar_; }
+
+    // Open files changed or deleted on disk. A tab with no unsaved changes is
+    // reloaded in place, caret and breakpoints kept by line. One with unsaved
+    // changes is left alone and the disk bar above the editor offers Reload
+    // or Keep Mine; a deleted file's tab is marked and offers Close or Keep.
+    FileWatch *fileWatch() { return &fileWatch_; }
+    bool hasDiskConflict(acedqt::EditorWidget *ed) const { return diskConflict_.contains(ed); }
+    bool isDeletedOnDisk(acedqt::EditorWidget *ed) const { return diskDeleted_.contains(ed); }
+    QWidget *diskBar() const { return diskBar_; }
+    // Throws away the tab's text for what is on disk, keeping caret, scroll
+    // and breakpoints by line.
+    bool reloadFromDisk(acedqt::EditorWidget *ed);
+    // Reload / Keep Mine on the bar, for a conflicted tab; Close / Keep for a
+    // deleted one.
+    void resolveDiskBar(acedqt::EditorWidget *ed, bool takeDisk);
 
     // Breakpoint rows (0-based) of one editor that are sent to the adapter:
     // enabled and unverified, not disabled.
@@ -250,6 +267,10 @@ private:
     acedqt::EditorWidget *openFramePath(const QString &path);
     void unlockLibraryEditor(acedqt::EditorWidget *ed);
     void updateLibraryBar();
+    void onDiskChanged(const QString &path);
+    void onDiskRemoved(const QString &path);
+    void updateDiskBar();
+    void updateTabLabel(acedqt::EditorWidget *ed);
     void clearExecution();
     void clearPausedViews();
     void refreshWatches();
@@ -332,6 +353,14 @@ private:
     QWidget *libraryBar_ = nullptr;
     QLabel *libraryBarText_ = nullptr;
     bool openingLibrary_ = false;  // openPath() from a frame: not a recent file
+    FileWatch fileWatch_;
+    QSet<acedqt::EditorWidget *> diskConflict_;  // changed on disk under unsaved edits
+    QSet<acedqt::EditorWidget *> diskDeleted_;   // the file is gone
+    QSet<acedqt::EditorWidget *> diskDeletedKept_;  // ...and Keep was chosen: no bar
+    QWidget *diskBar_ = nullptr;
+    QLabel *diskBarText_ = nullptr;
+    QPushButton *diskTake_ = nullptr;  // Reload, or Close for a deleted file
+    QPushButton *diskKeep_ = nullptr;  // Keep Mine, or Keep
     QLineEdit *replInput_ = nullptr;
     QLineEdit *pythonEdit_ = nullptr;
     QLineEdit *argsEdit_ = nullptr;

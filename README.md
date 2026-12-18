@@ -73,6 +73,7 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 ### Workspace
 
 - **Projects:** File → Open Folder makes a folder the project, as in VS Code and PyCharm. The Project tree on the left shows its files, folders first, and follows the active tab. Double-click opens a file. Right-click offers Debug 'x.py', New File, New Folder, Rename, Delete (to the trash), Copy Path and Reveal in Finder / Explorer. Runs use the project root as their working directory. Settings live in `.anydebugqt/` in the project (see below).
+- **Files changed on disk:** after a `git pull`, a checkout, or an edit in another editor, an open tab with no unsaved changes reloads by itself and keeps its caret and breakpoints by line (a breakpoint past the new end of the file is dropped). A tab with unsaved changes is left as it is, under a yellow bar with **Reload** and **Keep Mine**; until one is chosen, Save asks before overwriting the newer file. A deleted file's tab is marked "(deleted)" and keeps its text, with **Close** and **Keep** on the bar; Save writes the file again, and if the file comes back (switching to a branch that has it), the tab reloads. Files are compared by content, so a save of your own or a checkout that rewrote the same bytes is not reported. Everything is checked again when the app comes back to the front.
 - **Bottom panel:** tabs along the bottom of the window. **Console** has the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
 - **Light and dark:** View → Appearance → System, Light or Dark, saved between runs. System keeps the native style and follows the desktop as it changes; Light and Dark switch to Qt's Fusion style so the whole window honours the choice. The editor and the terminals follow too.
 - **Recent:** File → Open Recent lists the last ten projects and files. The last project is reopened at launch unless File → Reopen Last Project at Startup is off, or you closed it with File → Close Project.
@@ -218,7 +219,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 126 cases in one binary:
+There are 139 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
@@ -230,6 +231,7 @@ There are 126 cases in one binary:
 - Run configurations: `project.json` round trips, the Args box following the selection, Start running the selected configuration with another tab in front, a missing script, Debug from the tree, renames, and the Edit Configurations dialog.
 - A second project file: breakpoints in an imported file, and Step Into from the keyboard, the action and the toolbar button.
 - The toolbar: icons on every debug action, tooltips with the key, Start turning into Continue while paused.
+- Files changed on disk: the watcher ignoring its own saves and same-content rewrites, following replace-by-rename and delete-then-recreate, and a recheck finding what no event reported; the window reloading a clean tab with its caret and breakpoints, Reload and Keep Mine on a modified one, a deleted file's tab, and a tab renamed in the tree.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
 The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `ANYDEBUG_TARGET_PYTHON` to test a different Python version. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.

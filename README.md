@@ -191,7 +191,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 104 cases in one binary:
+There are 108 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
@@ -227,6 +227,8 @@ src/codeassist.*     completion, signature help and hover
 The session runs `python -m debugpy.adapter` (under the tools interpreter when one is set) and speaks DAP over its stdin and stdout, the way VS Code runs debugpy. The adapter then starts the script in answer to a `launch` request, under the interpreter named in it (the project's), with debugpy loaded by path from the adapter's own install. The app makes no TCP connection of its own. An earlier version connected to `debugpy --listen` over localhost TCP, and on a managed Mac that connection was accepted and closed by something that wasn't debugpy, while the same handshake from a terminal Python worked. The script's output comes back as DAP `output` events, and its exit code as an `exited` event. With Run in Terminal, debugpy instead sends a `runInTerminal` reverse request and the app starts debugpy's launcher in a terminal tab.
 
 debugpy differs from a plain reading of the DAP spec in one way, written up in `src/debugsession.h`: it answers `launch` (or `attach`) only after `configurationDone`, so the breakpoints have to be sent without waiting for that answer.
+
+Stop runs in a fixed order: one `disconnect` with `terminateDebuggee`, then nothing else to the adapter; its answer (or the adapter exiting) before stdin is closed; and only after three seconds without a clean exit, a kill of what is still running: the script first, by the pid from debugpy's `process` event, then the adapter. Killing the adapter alone would orphan the script, which runs under debugpy's launcher. A request sent after the disconnect reaches an adapter whose server is gone, and debugpy prints a `NoMoreMessages` traceback for it, so requests made while the run is ending are answered empty without being sent.
 
 The language server is jedi-language-server, started with the tools interpreter, or the project's when none is set (`python -c "...cli()"`, since it has no `__main__`). Under the tools interpreter, `initialize` passes the project's interpreter as `workspace.environmentPath`, and Jedi reads that environment through a subprocess of it. It speaks LSP over stdin and stdout with the same Content-Length framing as DAP. UTF-8 positions are negotiated, so the editor's byte columns go over the wire unchanged, and every edit reaches it as an incremental change made straight from the editor's own change records.
 

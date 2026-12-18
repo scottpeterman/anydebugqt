@@ -226,3 +226,26 @@ TEST(panel_screenshot) {
     w->setAppearance(appearance::Mode::System);
     finish(w);
 }
+
+// Stop on a run in a terminal: the tab says so, rather than showing the exit
+// status debugpy's SIGKILL leaves (247), which read like a crash.
+TEST(stopping_a_terminal_run_labels_the_tab_stopped) {
+    QTemporaryDir dir;
+    const QString script = dir.filePath("ask.py");
+    QFile::copy(fixture("ask.py"), script);
+    auto *w = makeWindow();
+    action(w, "runInTerminal")->setChecked(true);
+    if (!w->openPath(script)) { CHECK(false); finish(w); return; }
+    action(w, "start")->trigger();
+    CHECK(waitFor([&] { TerminalTab *t = w->runTerminal(); return t && t->text().contains("name?"); },
+                  30000));
+    QPointer<TerminalTab> t = w->runTerminal();
+    w->stopDebugging();
+    CHECK(waitFor([&] { return !w->session()->isActive(); }, 10000));
+    CHECK(waitFor([&] {
+        return t && w->bottomPanel()->tabText(w->bottomPanel()->indexOf(t)).endsWith("(stopped)");
+    }, 10000));
+    CHECK(!w->consoleView()->toPlainText().contains("Traceback"));
+    action(w, "runInTerminal")->setChecked(false);
+    finish(w);
+}

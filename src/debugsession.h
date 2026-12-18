@@ -138,6 +138,9 @@ public:
     State state() const { return state_; }
     bool isActive() const { return state_ != State::Idle; }
     int stoppedThread() const { return thread_; }
+    // The script's process id, from debugpy's process event; 0 before it
+    // arrives. Stop kills it if it outlives the adapter's own termination.
+    qint64 debuggeePid() const { return debuggeePid_; }
 
     // Lines are 1-based. Stored either way and sent now if the adapter is
     // configured, so breakpoints set before start() are sent at the handshake.
@@ -190,6 +193,8 @@ private:
     void sendBreakpoints(const QString &path);
     void stepCommand(const QString &command);
     void finish();
+    void sendDisconnect(bool terminateDebuggee);
+    void killDebuggee();
 
     DapClient client_;
     QProcess process_;      // python -m debugpy.adapter; stdin/stdout carry DAP
@@ -203,7 +208,9 @@ private:
     QJsonObject launchArgs_;
     bool exited_ = false;  // the script ended on its own (exited event)
     bool configured_ = false;  // configurationDone sent
-    bool finishing_ = false;
+    bool finishing_ = false;   // stop() or the script's end: no new requests
+    bool disconnectSent_ = false;  // one disconnect per run
+    qint64 debuggeePid_ = 0;   // the script's process, from the "process" event
     int thread_ = 0;           // thread of the last stop
     QVector<int> threads_;     // live threads, for pause()
     int exitCode_ = 0;

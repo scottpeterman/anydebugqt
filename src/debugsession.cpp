@@ -5,6 +5,11 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QProcessEnvironment>
+
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <sys/types.h>
+#endif
 #include <QStandardPaths>
 #include <algorithm>
 
@@ -77,7 +82,11 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
 #endif
     killTimer_.setSingleShot(true);
     killTimer_.setInterval(kKillAfterMs);
+    // The last resort, after kKillAfterMs with no clean exit: the script
+    // first, then the adapter. Killing only the adapter would orphan the
+    // script, which runs under debugpy's launcher, not under the adapter.
     connect(&killTimer_, &QTimer::timeout, this, [this] {
+        killDebuggee();
         if (process_.state() != QProcess::NotRunning) {
             if (!exited_) killed_ = true;
             process_.kill();
@@ -239,6 +248,8 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     exited_ = false;
     configured_ = false;
     finishing_ = false;
+    disconnectSent_ = false;
+    debuggeePid_ = 0;
     thread_ = 0;
     threads_.clear();
 
@@ -359,8 +370,10 @@ void DebugSession::onEvent(const QString &event, const QJsonObject &body) {
         // ("division by zero"); exceptionInfo adds the type. Asked first so
         // stopped() carries the whole thing.
         auto withDescription = [this, tid, reason](QString desc) {
+            if (finishing_) return;  // a stop that raced a Stop: nothing to show
             const QJsonObject args{{"threadId", tid}, {"startFrame", 0}, {"levels", 200}};
             client_.request("stackTrace", args, [this, reason, desc](const QJsonObject &r) {
+            if (finishing_) return;
             QVector<StackFrame> frames;
             const QJsonArray arr = r.value("body").toObject().value("stackFrames").toArray();
             for (const QJsonValue &v : arr) {
@@ -405,22 +418,24 @@ void DebugSession::onEvent(const QString &event, const QJsonObject &body) {
         const QString cat = body.value("category").toString();
         if (cat == "telemetry") return;
         Q_EMIT output(body.value("output").toString(), cat == "stderr");
+    } else if (event == "process") {
+        debuggeePid_ = static_cast<qint64>(body.value("systemProcessId").toDouble());
     } else if (event == "exited") {
         exitCode_ = body.value("exitCode").toInt();
         exited_ = true;
     } else if (event == "terminated") {
         // The script is done. The adapter waits for the client to say
         // goodbye; then stdin is closed, it exits, and finished() ends the
-        // session. The kill timer covers an adapter that lingers.
+        // session. The kill timer covers an adapter that lingers. After a
+        // Stop the goodbye is already on its way: sending a second one only
+        // made the adapter answer twice.
         finishing_ = true;
-        client_.request("disconnect", QJsonObject{},
-                        [this](const QJsonObject &) { process_.closeWriteChannel(); });
-        killTimer_.start();
+        sendDisconnect(false);
     }
 }
 
 void DebugSession::stepCommand(const QString &command) {
-    if (state_ != State::Stopped) return;
+    if (state_ != State::Stopped || finishing_) return;
     client_.request(command, QJsonObject{{"threadId", thread_}});
     setState(State::Running);
     Q_EMIT resumed();
@@ -432,12 +447,20 @@ void DebugSession::stepInto() { stepCommand("stepIn"); }
 void DebugSession::stepOut() { stepCommand("stepOut"); }
 
 void DebugSession::pause() {
-    if (state_ != State::Running) return;
+    if (state_ != State::Running || finishing_) return;
     const int tid = threads_.isEmpty() ? thread_ : threads_.first();
     client_.request("pause", QJsonObject{{"threadId", tid}});
 }
 
 void DebugSession::scopes(int frameId, std::function<void(QVector<Variable>)> done) {
+    // Nothing new goes out once the run is ending. A request sent after the
+    // disconnect reaches an adapter whose server is already gone, and debugpy
+    // answers it with a NoMoreMessages traceback on stderr -- which the Console
+    // showed after every Stop that came while the variables were loading.
+    if (finishing_) {
+        if (done) done({});
+        return;
+    }
     client_.request("scopes", QJsonObject{{"frameId", frameId}},
                     [done](const QJsonObject &r) {
                         QVector<Variable> out;
@@ -455,6 +478,10 @@ void DebugSession::scopes(int frameId, std::function<void(QVector<Variable>)> do
 }
 
 void DebugSession::variables(int ref, std::function<void(QVector<Variable>)> done) {
+    if (finishing_) {
+        if (done) done({});
+        return;
+    }
     client_.request("variables", QJsonObject{{"variablesReference", ref}},
                     [done](const QJsonObject &r) {
                         if (done)
@@ -465,6 +492,12 @@ void DebugSession::variables(int ref, std::function<void(QVector<Variable>)> don
 
 void DebugSession::evaluate(const QString &expression, int frameId, const QString &context,
                             std::function<void(EvalResult)> done) {
+    if (finishing_) {
+        EvalResult e;
+        e.result = tr("the run is ending");
+        if (done) done(e);
+        return;
+    }
     QJsonObject args{{"expression", expression}, {"context", context}};
     if (frameId > 0) args.insert("frameId", frameId);
     client_.request("evaluate", args, [done](const QJsonObject &r) {
@@ -489,11 +522,10 @@ void DebugSession::stop() {
     if (finishing_ && killTimer_.isActive()) return;  // already on its way out
     finishing_ = true;
     if (client_.isConnected() && process_.state() == QProcess::Running) {
-        // terminateDebuggee: the adapter has its launcher end the script,
-        // answers, and exits once stdin closes.
-        client_.request("disconnect", QJsonObject{{"terminateDebuggee", true}},
-                        [this](const QJsonObject &) { process_.closeWriteChannel(); });
-        killTimer_.start();
+        // In this order: disconnect with terminateDebuggee; wait for its
+        // answer (or the adapter's exit) before closing the stream; kill only
+        // what is still running when the timer runs out.
+        sendDisconnect(true);
     } else if (process_.state() != QProcess::NotRunning) {
         process_.kill();
     } else {
@@ -529,6 +561,36 @@ void DebugSession::onProcessFinished(int exitCode, QProcess::ExitStatus status) 
     // ran, or was killed) the adapter's is the best there is.
     if (!exited_) exitCode_ = exitCode;
     finish();
+}
+
+void DebugSession::sendDisconnect(bool terminateDebuggee) {
+    if (!disconnectSent_ && client_.isConnected()) {
+        disconnectSent_ = true;
+        QJsonObject args;
+        if (terminateDebuggee) args.insert("terminateDebuggee", true);
+        // Only the answer closes stdin: closing it sooner ends the adapter
+        // before it has finished ending the script.
+        client_.request("disconnect", args, [this](const QJsonObject &) {
+            if (process_.state() != QProcess::NotRunning) process_.closeWriteChannel();
+        });
+    }
+    if (!killTimer_.isActive()) killTimer_.start();
+}
+
+void DebugSession::killDebuggee() {
+    if (debuggeePid_ <= 0) return;
+#ifdef Q_OS_UNIX
+    // Still the script's? Within kKillAfterMs of its own exit a pid is not
+    // reused in practice; a kill(0) probe keeps this from reporting an error
+    // for one that has gone.
+    if (::kill(static_cast<pid_t>(debuggeePid_), 0) == 0) {
+        if (!exited_) killed_ = true;
+        ::kill(static_cast<pid_t>(debuggeePid_), SIGKILL);
+    }
+#endif
+    // Windows: not built yet. TerminateProcess on OpenProcess(pid) is the
+    // equivalent when it is.
+    debuggeePid_ = 0;
 }
 
 void DebugSession::finish() {

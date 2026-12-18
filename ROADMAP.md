@@ -139,7 +139,7 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 | Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Done for scripts: the toolbar box, Current File, Edit Configurations, `run` in `project.json`. Environment variables and modules are left. |
 | `~` and quoting in parameters | Handled like a shell | n/a | Today `~/.ssh/id_rsa` reaches the script literally (seen in the netmiko run). |
 | Interpreter picker | Lists project venvs and system interpreters | n/a | Moved to Phase 11, with New Project. Run configurations get it for their Interpreter field. |
-| Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. |
+| Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. The Edit Configurations dialog gets a Script / Module choice, as PyCharm's has: Module takes a dotted name, and `project.json`'s `run` entry stores `module` in place of `program`. The working directory defaults to the project root, so the package imports without setting `PYTHONPATH`. From the tree, right-click a package's `__main__.py` to get Debug 'package' as a module. |
 | Django, Flask, pytest | Run configuration types | launch `django: true`, `jinja: true`, or `module: pytest` | Later. |
 
 ## Phase 8: Threads, processes, attach
@@ -189,10 +189,21 @@ Takes over Phase 7's interpreter picker. debugpy and jedi-language-server stay i
 
 | Feature | Notes |
 |---|---|
-| Settings dialog | A UI over `~/.anydebug/settings.json`: the three fonts, the tools interpreter (with the picker from Phase 11), appearance. The file stays the source of truth; the dialog writes it and the watcher applies it. |
+| Settings dialog | A modal, PyCharm's Settings (Cmd+, on a Mac, Ctrl+Alt+S elsewhere), over `~/.anydebug/settings.json`: the three fonts, the tools interpreter (with the picker from Phase 11), appearance, and Phase 13's file types and external openers. A tree of pages on the left, OK / Cancel / Apply. The file stays the source of truth; the dialog writes it and the watcher applies it. View → Open Settings File stays for anything the dialog doesn't cover. |
 | Font zoom | Cmd+= / Cmd+- / Cmd+0 for the editor, as anyeditqt has. Saved to `fonts.editor.size`. |
 | Word wrap, whitespace, rulers | View menu toggles; a ruler at 79/88/100 from settings. anyeditqt has wrap. |
 | Git in the gutter | Later: lines changed since HEAD marked in the lane, the branch in the status bar. `git diff --no-color -U0` per file on save. |
+
+## Phase 13: Files and file types
+
+From a day in PyCharm: the tree and the editor treat every file as a text file in the project, and they shouldn't.
+
+| Feature | PyCharm / VS Code | Notes |
+|---|---|---|
+| Copy, paste and duplicate in the tree | Cmd+C / Cmd+V in the Project view; Copy / Paste in Explorer | Tree context menu entries Copy, Cut, Paste, Duplicate, and the keys when the tree has focus. Paste into the selected folder (or a file's folder). A name clash gets PyCharm's Copy dialog with the new name filled in (`x_copy.py`, `x (2).py`), never a silent overwrite. Folders are copied recursively on a worker thread, as the tree already lists on one, and the watcher picks up the result. Copy Path stays as it is. Copying between the tree and Finder / Explorer through the system clipboard comes later. Drag and drop is still out (Phase 1). |
+| Binary files don't open in the editor | Both detect binary content and show a "binary file" notice instead of text | Before `openFile`: a NUL in the first 8 KB, or a known binary extension (images, archives, `.pyc`, `.so`, `.dll`, `.exe`, `.db`, `.sqlite`, `.pdf`), is treated as binary. A size limit (from settings, 10 MB to start) asks before opening a large text file. A binary file goes to its external opener (below); if it has none, a message says so with Reveal in Finder / Explorer. The Find in Files check (Phase 10) uses the same code. |
+| External openers by OS | Open In → Associated Application; VS Code's Open with system default | Tree context menu: Open with System Application, through `QDesktopServices::openUrl`, which uses LaunchServices on macOS, `ShellExecute` on Windows, and `xdg-open` on Linux. In settings: a `fileAssociations` map from a glob to `editor`, `system`, or a command line (`{"*.png": "system", "*.drawio": "system", "*.log": "editor"}`). A command entry can be kept per OS (`mac`, `windows`, `linux`). Double-click and Open follow the map, so a `.png` goes straight to Preview instead of the editor. Text stays `editor` unless a glob says otherwise. |
+| Syntax by file type | File Types settings; VS Code's `files.associations` and the language picker in the status bar | Today the mode comes from `aced::Grammar::modeForFilename()` and can't be changed. Two parts, with no anyeditqt change, since `EditorWidget::setMode()` is public. A `syntaxAssociations` map in settings from a glob to a mode (`{"*.j2": "nunjucks", "Jenkinsfile": "groovy"}`) is consulted before `modeForFilename()`. A per-tab override is ported from anyeditqt's app: its View → Language menu (A–Z submenus over the 198-mode corpus, plus Plain Text, from `buildLanguageMenu()` / `languageList()`), and the mode's name in the status bar, clickable to open the same menu. A manual pick lasts as long as the tab and isn't saved, like breakpoints. The language server and the debugger stay on `.py` files whatever the mode. |
 
 ## Known issues
 

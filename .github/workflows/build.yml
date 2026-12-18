@@ -1,26 +1,25 @@
 # anydebugqt/.github/workflows/build.yml
 #
-# Build, test and package on Linux and macOS on every push to main and every
-# pull request; publish a GitHub release when a v* tag is pushed. Same shape as
-# anyeditqt's and anyfileqt's workflows. Each platform packages with the
+# Build, test and package on Linux, macOS and Windows on every push to main and
+# every pull request; publish a GitHub release when a v* tag is pushed. Same
+# shape as anyeditqt's and anyfileqt's workflows, with the Windows packaging
+# from the omegasshqt/anyeditqt lineage. Each platform packages with the
 # project's own bundle script, so CI exercises exactly what a person runs by
 # hand:
 #
-#   Linux    cmake + ctest, then scripts/bundle-linux.sh       -> tar.gz
-#   macOS    cmake + ctest, then scripts/bundle-mac.sh --zip   -> zip
+#   Linux    cmake + ctest, then scripts/bundle-linux.sh           -> tar.gz
+#   macOS    cmake + ctest, then scripts/bundle-mac.sh --zip       -> zip
+#   Windows  Ninja + ctest, then scripts\bundle-windows.bat --zip  -> zip
 #
-# Both bundle scripts smoke-test their own package with `anydebugqt --check`
-# and refuse to package without LICENSE, THIRD_PARTY_NOTICES.md and licenses/.
-#
-# Windows is not here yet: there is no scripts/bundle-windows.bat, and the app
-# has not been built on Windows. Add a matrix entry and its steps (anyeditqt's
-# workflow has them) once both exist.
+# Every bundle script smoke-tests its own package with `anydebugqt --check`
+# and refuses to package without LICENSE, THIRD_PARTY_NOTICES.md and licenses/.
 #
 # The session, language and tools tests drive a real debugpy and a real
-# jedi-language-server, so the runner gets a Python with both installed, first
-# on PATH as python3 (tests/testutil.h uses python3 unless ANYDEBUG_PYTHON is
-# set). Nothing is shipped with the package: the app finds them through the
-# tools interpreter in ~/.anydebug/settings.json at run time.
+# jedi-language-server, so the runner gets a Python with both installed and
+# the tests are pointed at it with ANYDEBUG_PYTHON (tests/testutil.h; without
+# it they run python3, which a Windows runner may not have). Nothing is
+# shipped with the package: the app finds them through the tools interpreter
+# in ~/.anydebug/settings.json at run time.
 #
 # To release: bump project(VERSION) in CMakeLists.txt, commit, tag vX.Y.Z on
 # that commit, and push both together so only the tag's run builds:
@@ -88,6 +87,9 @@ jobs:
           - name: Linux x86_64
             os: ubuntu-22.04
             qt_arch: linux_gcc_64
+          - name: Windows x64
+            os: windows-2022
+            qt_arch: win64_msvc2022_64
           - name: macOS arm64
             os: macos-15
             qt_arch: clang_64
@@ -111,33 +113,77 @@ jobs:
       # After Qt: install-qt-action runs aqtinstall in a Python of its own, and
       # this one has to be the python3 the tests find first on PATH.
       - name: Set up Python
+        id: py
         uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install debugpy and jedi-language-server
+        shell: bash
+        env:
+          PY: ${{ steps.py.outputs.python-path }}
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install debugpy jedi-language-server
-          python3 -c "import debugpy, jedi_language_server, sys; print(sys.executable, 'debugpy', debugpy.__version__)"
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install debugpy jedi-language-server
+          "$PY" -c "import debugpy, jedi_language_server, sys; print(sys.executable, 'debugpy', debugpy.__version__)"
+          echo "ANYDEBUG_PYTHON=$PY" >> "$GITHUB_ENV"
 
+      # --- Linux and macOS --------------------------------------------------
       # Tests in their own build directory: the bundle scripts build Release
-      # with tests off into build-linux / build-mac. ctest sets
+      # with tests off into build-linux / build-mac / build-win. ctest sets
       # QT_QPA_PLATFORM=offscreen, so no Xvfb. --verbose so the log shows the
       # "N cases, 0 failures" line that ctest hides on success.
-      - name: Build and test
+      - name: Build and test (Linux, macOS)
+        if: runner.os != 'Windows'
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=ON "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
           cmake --build build --parallel
           ctest --test-dir build --verbose --timeout 600
 
+      # --- Windows ----------------------------------------------------------
+      # Developer Command Prompt environment: bundle-windows.bat needs
+      # %VCToolsRedistDir% to find the MSVC runtime, and only vcvars sets it.
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up Ninja
+        if: runner.os == 'Windows'
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      # The offscreen plugin on Windows reads fonts with FreeType from
+      # QT_QPA_FONTDIR, which defaults to Qt's own lib/fonts -- not shipped --
+      # so every font resolves to nothing. Point it at the system's. Only the
+      # tests: the packaged app runs on the windows plugin.
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          QT_QPA_FONTDIR: C:\Windows\Fonts
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH=%QT_ROOT_DIR%
+          if errorlevel 1 exit /b 1
+          cmake --build build --parallel
+          if errorlevel 1 exit /b 1
+          ctest --test-dir build --verbose --timeout 600
+
+      # --- package ----------------------------------------------------------
+      # Run even when the tests failed, so one run reports both. The job still
+      # fails, and the upload below only runs on success.
       - name: Package (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         run: bash scripts/bundle-linux.sh --qt "$QT_ROOT_DIR"
 
       - name: Package (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         run: bash scripts/bundle-mac.sh --qt "$QT_ROOT_DIR" --zip
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows' && !cancelled()
+        shell: cmd
+        run: scripts\bundle-windows.bat --qt %QT_ROOT_DIR% --zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6

@@ -120,6 +120,8 @@ add_library(anydebug_lib STATIC
     src/recents.h
     src/fsutil.cpp
     src/fsutil.h
+    src/editcommands.cpp
+    src/editcommands.h
     src/filewatch.cpp
     src/filewatch.h
     src/appearance.cpp
@@ -215,6 +217,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_tools.cpp
         tests/test_library.cpp
         tests/test_diskwatch.cpp
+        tests/test_editmenu.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

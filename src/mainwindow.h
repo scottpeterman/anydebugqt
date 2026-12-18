@@ -89,6 +89,10 @@ public:
     // Throws away the tab's text for what is on disk, keeping caret, scroll
     // and breakpoints by line.
     bool reloadFromDisk(acedqt::EditorWidget *ed);
+
+    // Edit → Go to Line, without its dialog: "42" or "42:7", 1-based. False
+    // for text that is not a line number.
+    bool goToLine(acedqt::EditorWidget *ed, const QString &spec);
     // Reload / Keep Mine on the bar, for a conflicted tab; Close / Keep for a
     // deleted one.
     void resolveDiskBar(acedqt::EditorWidget *ed, bool takeDisk);
@@ -271,6 +275,9 @@ private:
     void onDiskRemoved(const QString &path);
     void updateDiskBar();
     void updateTabLabel(acedqt::EditorWidget *ed);
+    void buildEditMenu();
+    void syncEditActions();
+    void goToLineDialog();
     void clearExecution();
     void clearPausedViews();
     void refreshWatches();
@@ -387,6 +394,20 @@ private:
     QAction *gotoDefAct_ = nullptr;
     QAction *refsAct_ = nullptr;
     QAction *backAct_ = nullptr;
+    // Edit menu. Undo to Select All, Indent and Unindent show their keys but
+    // never take them (see buildEditMenu()); the rest are bound to the editor
+    // area only.
+    QAction *undoAct_ = nullptr;
+    QAction *redoAct_ = nullptr;
+    QAction *cutAct_ = nullptr;
+    QAction *copyAct_ = nullptr;
+    QAction *pasteAct_ = nullptr;
+    QAction *selectAllAct_ = nullptr;
+    QAction *indentAct_ = nullptr;
+    QAction *unindentAct_ = nullptr;
+    QAction *commentAct_ = nullptr;
+    QAction *duplicateAct_ = nullptr;
+    QAction *goToLineAct_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;
     QAction *stepIntoLibAct_ = nullptr;

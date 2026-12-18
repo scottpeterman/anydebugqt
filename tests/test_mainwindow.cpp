@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include <QAction>
+#include <QMenu>
 #include <QFile>
 #include <QLineEdit>
 #include <QListWidget>
@@ -279,6 +280,13 @@ TEST(no_action_takes_an_editing_key_from_the_editor) {
     const QList<QKeySequence> editing{QKeySequence(Qt::Key_Backspace), QKeySequence(Qt::Key_Delete),
                                       QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Tab)};
     for (QAction *a : w.findChildren<QAction *>()) {
+        // The Edit menu's Indent and Unindent show Tab and Shift+Tab but can
+        // never take them: a WidgetShortcut on an action that is on no widget
+        // but a menu. Anything else with an editing key is the bug.
+        bool displayOnly = a->shortcutContext() == Qt::WidgetShortcut;
+        for (QObject *o : a->associatedObjects())
+            if (!qobject_cast<QMenu *>(o)) displayOnly = false;
+        if (displayOnly) continue;
         for (const QKeySequence &k : a->shortcuts()) {
             if (editing.contains(k)) {
                 std::fprintf(stderr, "    %s has %s\n", qUtf8Printable(a->objectName()),

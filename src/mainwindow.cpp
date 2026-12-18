@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -47,6 +48,7 @@
 
 #include "aced/document.h"
 #include "aced/grammar.h"
+#include "editcommands.h"
 #include "grammarpath.h"
 #include "projecttree.h"
 #include "recents.h"
@@ -290,6 +292,8 @@ void MainWindow::buildActions() {
     file->addSeparator();
     QAction *quit = file->addAction(tr("&Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
+
+    buildEditMenu();
 
     QMenu *debug = menuBar()->addMenu(tr("&Debug"));
     auto add = [&](QAction **slot, const QString &text, const QString &name,
@@ -1647,6 +1651,170 @@ void MainWindow::updateLibraryBar() {
                                    " QLabel#libraryBarText { color: #3d3000; }"));
     }
     libraryBar_->setVisible(show);
+}
+
+// --- Edit menu -------------------------------------------------------------
+//
+// Undo, Redo, Cut, Copy, Paste and Select All, Indent and Unindent are keys
+// the editor already handles itself, and other widgets have their own (the
+// REPL line, the Python and Args boxes, the terminals). A window-wide shortcut
+// would win over the focused widget, so Cmd+V in the REPL line would paste
+// into the editor, and Ctrl+C in a terminal tab would copy instead of
+// interrupting. So these actions SHOW their keys and never take them: a
+// WidgetShortcut on an action that is on no widget but a menu can never fire.
+// anyeditqt's own Edit menu does the same. Chosen from the menu, they act on
+// the focused line edit if there is one, otherwise on the editor in front.
+//
+// Toggle Comment, Duplicate Line and Go to Line are new keys, and they are
+// bound to the editor area alone (WidgetWithChildrenShortcut on the tab
+// widget): Ctrl+D in a Linux terminal is still end-of-file.
+
+void MainWindow::buildEditMenu() {
+    QMenu *edit = menuBar()->addMenu(tr("&Edit"));
+    edit->setObjectName("editMenu");
+    connect(edit, &QMenu::aboutToShow, this, &MainWindow::syncEditActions);
+
+    // The line edit with the focus, if the focus is in one: the menu then
+    // edits what the person is typing in, not the editor behind it.
+    auto focusedLine = []() -> QLineEdit * {
+        return qobject_cast<QLineEdit *>(QApplication::focusWidget());
+    };
+    auto label = [&](QAction **slot, const QString &text, const char *name,
+                     const QList<QKeySequence> &keys, auto onLine, auto onEditor) {
+        auto *a = edit->addAction(text);
+        a->setObjectName(QString::fromLatin1(name));
+        a->setShortcuts(keys);
+        a->setShortcutContext(Qt::WidgetShortcut);
+        connect(a, &QAction::triggered, this, [this, focusedLine, onLine, onEditor] {
+            if (QLineEdit *le = focusedLine()) {
+                onLine(le);
+                return;
+            }
+            if (EditorWidget *ed = currentEditor()) {
+                onEditor(ed);
+                ed->setFocus(Qt::OtherFocusReason);
+            }
+        });
+        *slot = a;
+    };
+    label(&undoAct_, tr("&Undo"), "undo", QKeySequence::keyBindings(QKeySequence::Undo),
+          [](QLineEdit *le) { le->undo(); }, [](EditorWidget *ed) { ed->undoEdit(); });
+    label(&redoAct_, tr("&Redo"), "redo", QKeySequence::keyBindings(QKeySequence::Redo),
+          [](QLineEdit *le) { le->redo(); }, [](EditorWidget *ed) { ed->redoEdit(); });
+    edit->addSeparator();
+    label(&cutAct_, tr("Cu&t"), "cut", QKeySequence::keyBindings(QKeySequence::Cut),
+          [](QLineEdit *le) { le->cut(); }, [](EditorWidget *ed) { ed->cut(); });
+    label(&copyAct_, tr("&Copy"), "copy", QKeySequence::keyBindings(QKeySequence::Copy),
+          [](QLineEdit *le) { le->copy(); }, [](EditorWidget *ed) { ed->copy(); });
+    label(&pasteAct_, tr("&Paste"), "paste", QKeySequence::keyBindings(QKeySequence::Paste),
+          [](QLineEdit *le) { le->paste(); }, [](EditorWidget *ed) { ed->paste(); });
+    label(&selectAllAct_, tr("Select &All"), "selectAll",
+          QKeySequence::keyBindings(QKeySequence::SelectAll),
+          [](QLineEdit *le) { le->selectAll(); }, [](EditorWidget *ed) { ed->selectAll(); });
+    edit->addSeparator();
+    // Tab and Shift+Tab, as PyCharm's menu shows them. Not Cmd+] / Cmd+[ as
+    // in anyeditqt: here Cmd+[ is Navigate → Back.
+    label(&indentAct_, tr("&Indent"), "indent", {QKeySequence(Qt::Key_Tab)},
+          [](QLineEdit *) {}, [](EditorWidget *ed) {
+              if (!ed->isReadOnly()) ed->indentSelection();
+          });
+    label(&unindentAct_, tr("U&nindent"), "unindent", {QKeySequence(Qt::SHIFT | Qt::Key_Tab)},
+          [](QLineEdit *) {}, [](EditorWidget *ed) {
+              if (!ed->isReadOnly()) ed->unindentSelection();
+          });
+
+    auto bound = [&](QAction **slot, const QString &text, const char *name,
+                     const QKeySequence &key, auto fn) {
+        auto *a = edit->addAction(text, this, fn);
+        a->setObjectName(QString::fromLatin1(name));
+        a->setShortcut(key);
+        a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        tabs_->addAction(a);
+        *slot = a;
+    };
+    // Cmd+/ and Cmd+D are PyCharm's and VS Code's (Qt::CTRL is Cmd on a Mac).
+    bound(&commentAct_, tr("Toggle &Comment"), "toggleComment",
+          QKeySequence(Qt::CTRL | Qt::Key_Slash), [this] {
+              EditorWidget *ed = currentEditor();
+              if (!ed) return;
+              const QString marker = editcmd::lineCommentFor(ed->mode());
+              if (marker.isEmpty()) {
+                  statusBar()->showMessage(
+                      tr("No line comment for %1").arg(ed->mode().isEmpty() ? tr("plain text")
+                                                                            : ed->mode()),
+                      3000);
+                  return;
+              }
+              editcmd::toggleComment(ed, marker);
+          });
+    bound(&duplicateAct_, tr("&Duplicate Line or Selection"), "duplicate",
+          QKeySequence(Qt::CTRL | Qt::Key_D), [this] {
+              if (EditorWidget *ed = currentEditor()) editcmd::duplicate(ed);
+          });
+    edit->addSeparator();
+    // PyCharm's: Cmd+L on a Mac, Ctrl+G elsewhere (also VS Code's).
+#ifdef Q_OS_MACOS
+    const QKeySequence lineKey(Qt::CTRL | Qt::Key_L);
+#else
+    const QKeySequence lineKey(Qt::CTRL | Qt::Key_G);
+#endif
+    bound(&goToLineAct_, tr("&Go to Line..."), "goToLine", lineKey,
+          [this] { goToLineDialog(); });
+}
+
+// Greyed out says something: Cut with nothing selected would do nothing.
+void MainWindow::syncEditActions() {
+    if (QLineEdit *le = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+        const bool rw = !le->isReadOnly();
+        undoAct_->setEnabled(rw && le->isUndoAvailable());
+        redoAct_->setEnabled(rw && le->isRedoAvailable());
+        cutAct_->setEnabled(rw && le->hasSelectedText());
+        copyAct_->setEnabled(le->hasSelectedText());
+        pasteAct_->setEnabled(rw && !QApplication::clipboard()->text().isEmpty());
+        selectAllAct_->setEnabled(!le->text().isEmpty());
+        for (QAction *a : {indentAct_, unindentAct_, commentAct_, duplicateAct_, goToLineAct_})
+            a->setEnabled(false);
+        return;
+    }
+    EditorWidget *ed = currentEditor();
+    const bool have = ed != nullptr;
+    const bool rw = have && !ed->isReadOnly();
+    const bool sel = have && ed->hasSelection();
+    undoAct_->setEnabled(rw && ed->canUndo());
+    redoAct_->setEnabled(rw && ed->canRedo());
+    cutAct_->setEnabled(rw && sel);
+    copyAct_->setEnabled(sel);
+    pasteAct_->setEnabled(rw && !QApplication::clipboard()->text().isEmpty());
+    selectAllAct_->setEnabled(have);
+    indentAct_->setEnabled(rw);
+    unindentAct_->setEnabled(rw);
+    commentAct_->setEnabled(rw && !editcmd::lineCommentFor(ed->mode()).isEmpty());
+    duplicateAct_->setEnabled(rw);
+    goToLineAct_->setEnabled(have);
+}
+
+bool MainWindow::goToLine(EditorWidget *ed, const QString &spec) {
+    int row = 0, column = 0;
+    if (!ed || !editcmd::parseLineSpec(spec, &row, &column)) return false;
+    // A jump, so Navigate → Back returns from it.
+    back_.push_back({pathOf(ed), ed->cursor()});
+    if (back_.size() > 100) back_.remove(0);
+    showPosition(ed, ed->document()->clamp({std::min(row, ed->document()->lineCount() - 1), column}));
+    return true;
+}
+
+void MainWindow::goToLineDialog() {
+    EditorWidget *ed = currentEditor();
+    if (!ed) return;
+    const aced::Position c = ed->cursor();
+    const QString current = QStringLiteral("%1:%2").arg(c.row + 1).arg(c.column + 1);
+    bool ok = false;
+    const QString spec = QInputDialog::getText(
+        this, tr("Go to Line"),
+        tr("[Line] [:column] (1 to %1):").arg(ed->document()->lineCount()), QLineEdit::Normal,
+        current, &ok);
+    if (!ok || spec.trimmed().isEmpty()) return;
+    if (!goToLine(ed, spec)) statusBar()->showMessage(tr("Not a line number: %1").arg(spec), 3000);
 }
 
 // --- files changed on disk -------------------------------------------------

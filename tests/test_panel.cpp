@@ -14,6 +14,7 @@
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
@@ -53,6 +54,36 @@ bool shows(TerminalTab *t, const QString &text, int ms = 10000) {
     return waitFor([&] { return t->text().contains(text); }, ms);
 }
 
+// The shell is %ComSpec% (cmd.exe) on Windows and $SHELL (/bin/sh here)
+// elsewhere, so what a test types depends on the platform. Each command's
+// output is computed by the shell, so the echo of what was typed never
+// matches it.
+#ifdef Q_OS_WIN
+const QByteArray kPrintDir = "echo at:%CD%\r";
+const QByteArray kReady = "echo ready-%OS%\r";
+const QString kReadyShown = QStringLiteral("ready-Windows_NT");
+const QByteArray kPrintMark = "echo mark-%ANYDEBUG_VENV_MARK%\r";
+#else
+const QByteArray kPrintDir = "echo at:$(pwd)\r";
+const QByteArray kReady = "echo ready-$((1+1))\r";
+const QString kReadyShown = QStringLiteral("ready-2");
+const QByteArray kPrintMark = "echo mark-$ANYDEBUG_VENV_MARK\r";
+#endif
+
+// "at:<dir>" from kPrintDir. On Windows by the folder's own name, matched
+// without case: a runner's temporary folder is under an 8.3 short name
+// (RUNNER~1), and %CD% and Qt need not agree on which form to show.
+bool showsDir(TerminalTab *t, const QString &dir) {
+#ifdef Q_OS_WIN
+    const QRegularExpression re(
+        QStringLiteral("at:[^\\r\\n]*\\\\") + QRegularExpression::escape(QDir(dir).dirName()),
+        QRegularExpression::CaseInsensitiveOption);
+    return waitFor([&] { return re.match(t->text()).hasMatch(); }, 10000);
+#else
+    return shows(t, "at:" + QDir(dir).canonicalPath());
+#endif
+}
+
 QString writeFile(const QString &path, const QByteArray &data) {
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile f(path);
@@ -86,8 +117,8 @@ TEST(a_new_terminal_starts_in_the_project_root) {
     CHECK_EQ(w->bottomPanel()->currentWidget(), static_cast<QWidget *>(t));
     CHECK_EQ(w->bottomPanel()->tabText(w->bottomPanel()->currentIndex()),
              QStringLiteral("Terminal 1"));
-    t->send("echo at:$(pwd)\r");
-    CHECK(shows(t, "at:" + QDir(root.path()).canonicalPath()));
+    t->send(kPrintDir);
+    CHECK(showsDir(t, root.path()));
     // The app's own working directory is put back.
     CHECK(QDir::currentPath() != QDir(root.path()).canonicalPath());
     TerminalTab *t2 = w->newTerminal();
@@ -102,8 +133,8 @@ TEST(a_terminal_without_a_project_starts_in_the_home_folder) {
     auto *w = makeWindow();
     TerminalTab *t = w->newTerminal();
     if (!t) { CHECK(false); finish(w); return; }
-    t->send("echo at:$(pwd)\r");
-    CHECK(shows(t, "at:" + QDir::home().canonicalPath()));
+    t->send(kPrintDir);
+    CHECK(showsDir(t, QDir::homePath()));
     finish(w);
 }
 
@@ -112,14 +143,21 @@ TEST(a_terminal_activates_the_project_venv) {
     // Enough of a venv to be found and activated: pyvenv.cfg, a python, and
     // an activate script that leaves a mark.
     writeFile(root.filePath(".venv/pyvenv.cfg"), "home = /usr/bin\n");
+#ifdef Q_OS_WIN
+    // cmd runs Scripts\activate.bat. A copy, not QFile::link: on Windows that
+    // makes a .lnk shortcut, which is not a python.exe.
+    writeFile(root.filePath(".venv/Scripts/activate.bat"), "@set ANYDEBUG_VENV_MARK=yes\r\n");
+    CHECK(QFile::copy(QStandardPaths::findExecutable(testPython()), root.filePath(".venv/Scripts/python.exe")));
+#else
     writeFile(root.filePath(".venv/bin/activate"), "ANYDEBUG_VENV_MARK=yes; export ANYDEBUG_VENV_MARK\n");
     CHECK(QFile::link(QStandardPaths::findExecutable(testPython()), root.filePath(".venv/bin/python")));
+#endif
     auto *w = makeWindow();
     w->pythonField()->clear();  // the project's venv is the default
     CHECK(w->openProject(root.path()));
     TerminalTab *t = w->newTerminal();
     if (!t) { CHECK(false); finish(w); return; }
-    t->send("echo mark-$ANYDEBUG_VENV_MARK\r");
+    t->send(kPrintMark);
     if (!shows(t, "mark-yes")) {
         CHECK(false);
         std::fprintf(stderr, "%s\n", qUtf8Printable(t->text()));
@@ -150,8 +188,8 @@ TEST(an_exited_shell_keeps_its_tab_with_the_exit_code) {
     // the login shell was still starting, and the tab saw exit code 0. The
     // marker is computed so that only the shell's output matches, not the
     // echo of what was typed.
-    t->send("echo ready-$((1+1))\r");
-    CHECK(shows(t, "ready-2"));
+    t->send(kReady);
+    CHECK(shows(t, kReadyShown));
     t->send("exit 3\r");
     CHECK(waitFor([&] { return t->hasExited(); }, 10000));
     const int i = w->bottomPanel()->indexOf(t);

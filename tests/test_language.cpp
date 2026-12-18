@@ -177,9 +177,14 @@ TEST(a_python_without_jedi_language_server_is_reported) {
     auto *w = new MainWindow();
     w->resize(1280, 820);
     w->show();
-    w->pythonField()->setText(venv.filePath("bin/python"));
+#ifdef Q_OS_WIN
+    const QString venvPython = venv.filePath("Scripts/python.exe");
+#else
+    const QString venvPython = venv.filePath("bin/python");
+#endif
+    w->pythonField()->setText(venvPython);
     w->openProject(dir.path());
-    w->pythonField()->setText(venv.filePath("bin/python"));
+    w->pythonField()->setText(venvPython);
     Q_EMIT w->pythonField()->editingFinished();
     w->openPath(dir.filePath("main.py"));
     CHECK(waitFor([&] { return w->languageService()->state() == LspClient::State::Failed; }, 30000));

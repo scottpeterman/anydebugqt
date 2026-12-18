@@ -171,6 +171,10 @@ cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 
 `./build/anydebugqt --check` prints which grammar corpus it found and the Qt version, then exits.
 
+## Examples
+
+`examples/` holds scripts for trying the debugger by hand (no-network stepping, a netmiko one-shot, a PySide6 app on three threading models) with a `setup.sh` that makes their venv, and the `settings.json` used on the development machines. See `examples/README.md`.
+
 ## Packaging (Linux)
 
 On Ubuntu or Debian, install the build tools once:

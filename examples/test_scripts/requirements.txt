@@ -1,0 +1,6 @@
+# The project's own packages. debugpy and jedi-language-server are NOT here:
+# anydebugqt runs them from ~/.anydebug/tools (tools.python in settings.json).
+netmiko
+# Pinned for the older work devices.
+paramiko==4.0.0
+PySide6

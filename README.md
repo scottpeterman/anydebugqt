@@ -41,7 +41,8 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 ### Debugging
 
 - **Breakpoints:** click the lane left of the line numbers, or press F9. They stay on their code while you edit. A breakpoint debugpy could not bind shows as a hollow ring. If debugpy moves a breakpoint (one on a blank line goes to the nearest statement), the dot moves with it.
-- **Stepping:** Start/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). The arrow marks where execution is, and a band marks the frame you are looking at.
+- **Stepping:** Start/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). On a Mac, where F11 is Show Desktop, the step keys are PyCharm's: Step Over F8, Step Into F7, Step Out Shift+F8. The arrow marks where execution is, and a band marks the frame you are looking at.
+- **Library code:** by default Step Into stays in your code and steps over calls into installed packages and the standard library (debugpy's `justMyCode`). Debug → Step Into Library Code, read at the next run, lets it go into them. A file it reaches outside the project, or in any `site-packages`, opens read-only under a yellow bar that names it, with an **Edit Anyway** button. Library frames are greyed in the Call Stack, library tabs are greyed too, and they are not saved with the workspace or added to the recent files. With the option on, Break on Raised Exceptions also stops on raises inside libraries.
 - **Call Stack:** click a frame to see its source line, variables and watches. The arrow stays on the line that is actually executing.
 - **Variables:** Locals and Globals, expanded lazily, so a large dict costs nothing until you open it.
 - **Watch:** type an expression and press Enter. Watches are evaluated in the selected frame each time execution pauses, and saved between runs (per project when one is open). Double-click one to edit it; press Delete to remove it.
@@ -190,13 +191,14 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 101 cases in one binary:
+There are 104 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
 - Project tests: `.anydebugqt/` round trips, the tree (ported from anyfileqt's folder-tree cases, plus files and exclusions), recent lists, and the window restoring a project and debugging from the tree.
 - The bottom panel: terminal tabs on real shells, venv activation, and Run in Terminal answering `input()`.
 - `settings.json`: defaults, fonts applied live, a broken file left alone.
+- Library code: Step Into staying in user code by default, and with Step Into Library Code on, a site-packages module opened read-only under the library bar, greyed in the Call Stack, kept out of the workspace and recents, and unlocked by Edit Anyway.
 - The tools interpreter: a project venv with neither debugpy nor jedi-language-server installed is debugged (in the Console and in a terminal tab) and gets completion and definitions from its own packages, with both tools running from `tools.python`.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
@@ -228,7 +230,7 @@ debugpy differs from a plain reading of the DAP spec in one way, written up in `
 
 The language server is jedi-language-server, started with the tools interpreter, or the project's when none is set (`python -c "...cli()"`, since it has no `__main__`). Under the tools interpreter, `initialize` passes the project's interpreter as `workspace.environmentPath`, and Jedi reads that environment through a subprocess of it. It speaks LSP over stdin and stdout with the same Content-Length framing as DAP. UTF-8 positions are negotiated, so the editor's byte columns go over the wire unchanged, and every edit reaches it as an incremental change made straight from the editor's own change records.
 
-None of it needed changes to anyeditqt. The breakpoint, execution-arrow and line-band API is part of its `EditorWidget` (`addLineMarker`, `markerLaneClicked`, `lineMarkersChanged`, `addRowHighlight`), and the language features use what it already offers: a `Document` listener, `positionForPoint()`, the caret rectangle, and its undo manager.
+The editor needed two additions to anyeditqt, both in its `EditorWidget`: the breakpoint, execution-arrow and line-band API (`addLineMarker`, `markerLaneClicked`, `lineMarkersChanged`, `addRowHighlight`), and `setReadOnly()` for library files. The language features use what it already offers: a `Document` listener, `positionForPoint()`, the caret rectangle, and its undo manager.
 
 ## Not yet
 

@@ -218,7 +218,7 @@ bool DebugSession::start(const QString &script, const QStringList &args,
         // terminal shows it, so redirecting it as well would print it twice.
         {"console", runningInTerminal_ ? "integratedTerminal" : "internalConsole"},
         {"redirectOutput", !runningInTerminal_},
-        {"justMyCode", true},
+        {"justMyCode", justMyCode_},
         // Otherwise print() output sits in a pipe buffer until the script
         // ends, which in a debugger means "until you stop stepping".
         {"env", QJsonObject{{"PYTHONUNBUFFERED", "1"}, {"PYTHONIOENCODING", "utf-8"}}},

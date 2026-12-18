@@ -64,6 +64,17 @@ public:
     acedqt::EditorWidget *currentEditor() const;
     QString pathOf(acedqt::EditorWidget *ed) const;
 
+    // Library code, as the debugger sees it: a file in a site-packages or
+    // dist-packages folder (a venv inside the project included), or outside
+    // the project root -- the standard library, a system install. Without a
+    // project the root is the folder of the script being run.
+    bool isLibraryPath(const QString &path) const;
+    // Opened read-only by the debugger because it is library code, and not
+    // yet unlocked with Edit Anyway.
+    bool isLibraryEditor(acedqt::EditorWidget *ed) const { return libraryEditors_.contains(ed); }
+    // The bar above the editor that says so, with its Edit Anyway button.
+    QWidget *libraryBar() const { return libraryBar_; }
+
     // Breakpoint rows (0-based) of one editor that are sent to the adapter:
     // enabled and unverified, not disabled.
     static QVector<int> breakpointLines(const acedqt::EditorWidget *ed);
@@ -212,6 +223,11 @@ private:
     void flushBreakpoints();
 
     void selectFrame(int index);
+    // openPath() for a stack frame: a library file not already open comes up
+    // read-only, behind the library bar.
+    acedqt::EditorWidget *openFramePath(const QString &path);
+    void unlockLibraryEditor(acedqt::EditorWidget *ed);
+    void updateLibraryBar();
     void clearExecution();
     void clearPausedViews();
     void refreshWatches();
@@ -289,6 +305,10 @@ private:
     QPlainTextEdit *debugLog_ = nullptr;
     QPointer<TerminalTab> runTab_;
     QString runScript_;  // the script of the current run, for its tab's name
+    QSet<acedqt::EditorWidget *> libraryEditors_;
+    QWidget *libraryBar_ = nullptr;
+    QLabel *libraryBarText_ = nullptr;
+    bool openingLibrary_ = false;  // openPath() from a frame: not a recent file
     QLineEdit *replInput_ = nullptr;
     QLineEdit *pythonEdit_ = nullptr;
     QLineEdit *argsEdit_ = nullptr;
@@ -314,6 +334,7 @@ private:
     QAction *backAct_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;
+    QAction *stepIntoLibAct_ = nullptr;
 
     // Normalized path -> editor. The path is what DAP speaks.
     QHash<QString, acedqt::EditorWidget *> editors_;

@@ -112,6 +112,8 @@ add_library(anydebug_lib STATIC
     src/project.h
     src/runconfigdialog.cpp
     src/runconfigdialog.h
+    src/toolicons.cpp
+    src/toolicons.h
     src/projecttree.cpp
     src/projecttree.h
     src/recents.cpp

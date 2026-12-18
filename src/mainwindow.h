@@ -224,6 +224,9 @@ private:
     void updateActions();
     void updateTitle();
     void rebuildRunCombo();
+    // The toolbar's icons, for the current appearance, and its tooltips
+    // with each action's shortcut.
+    void applyToolIcons();
     // The Args field edits the selected configuration's arguments, or
     // Current File's. storeArgs() writes the field to whichever it was
     // loaded from; loadArgs() fills it from the selection.

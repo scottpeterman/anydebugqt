@@ -51,6 +51,7 @@
 #include "projecttree.h"
 #include "recents.h"
 #include "runconfigdialog.h"
+#include "toolicons.h"
 #include "terminaltab.h"
 
 #ifndef ANYDEBUG_VERSION
@@ -414,6 +415,9 @@ void MainWindow::buildActions() {
     QToolBar *tb = addToolBar(tr("Debug"));
     tb->setObjectName("debugToolbar");
     tb->setMovable(false);
+    // Icons, as in every IDE; the names are in the tooltips and the menus.
+    tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    tb->setIconSize(QSize(18, 18));
     tb->addWidget(new QLabel(tr(" Python: "), tb));
     pythonEdit_ = new QLineEdit(tb);
     pythonEdit_->setObjectName("python");
@@ -461,6 +465,35 @@ void MainWindow::buildActions() {
     tb->addAction(bpAct_);
     tb->addSeparator();
     tb->addAction(runInTermAct_);
+    applyToolIcons();
+}
+
+void MainWindow::applyToolIcons() {
+    using toolicons::Kind;
+    const bool paused = session_.state() == DebugSession::State::Stopped;
+    const struct {
+        QAction *a;
+        Kind k;
+    } icons[] = {{startAct_, paused ? Kind::Continue : Kind::Start},
+                 {pauseAct_, Kind::Pause},
+                 {stopAct_, Kind::Stop},
+                 {overAct_, Kind::StepOver},
+                 {intoAct_, Kind::StepInto},
+                 {outAct_, Kind::StepOut},
+                 {bpAct_, Kind::Breakpoint},
+                 {runInTermAct_, Kind::Terminal},
+                 {editRunAct_, Kind::RunConfigs}};
+    for (const auto &i : icons) {
+        if (!i.a) continue;
+        i.a->setIcon(toolicons::icon(i.k, dark_));
+        // "Step Into (F11)": the name the button no longer shows, and its key.
+        QString t = i.a->text();
+        t.remove(QLatin1Char('&'));
+        if (t.endsWith(QLatin1String("..."))) t.chop(3);
+        const QString key = i.a->shortcut().toString(QKeySequence::NativeText);
+        if (i.a == runInTermAct_) continue;  // keeps its own, longer tooltip
+        i.a->setToolTip(key.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, key));
+    }
 }
 
 void MainWindow::buildDocks() {
@@ -1314,6 +1347,7 @@ void MainWindow::selectRunConfig(const QString &name) {
     rebuildRunCombo();
     loadArgs();
     saveSettings();
+    updateActions();
 }
 
 bool MainWindow::editRunConfigs() {
@@ -1334,6 +1368,7 @@ bool MainWindow::editRunConfigs() {
     rebuildRunCombo();
     loadArgs();
     saveSettings();
+    updateActions();
     return true;
 }
 
@@ -1367,8 +1402,14 @@ void MainWindow::updateActions() {
     const auto s = session_.state();
     const bool idle = s == DebugSession::State::Idle;
     const bool paused = s == DebugSession::State::Stopped;
-    startAct_->setEnabled((idle && currentEditor()) || paused);
-    startAct_->setText(paused ? tr("&Continue") : tr("&Start"));
+    const bool haveTarget =
+        currentEditor() || (project_ && project_->runIndex(project_->currentRun) >= 0);
+    startAct_->setEnabled((idle && haveTarget) || paused);
+    const QString startText = paused ? tr("&Continue") : tr("&Start");
+    if (startAct_->text() != startText) {
+        startAct_->setText(startText);
+        applyToolIcons();  // the triangle becomes Resume's, and the tooltip follows
+    }
     stopAct_->setEnabled(!idle);
     pauseAct_->setEnabled(s == DebugSession::State::Running);
     for (QAction *a : {overAct_, intoAct_, outAct_, evalAct_}) a->setEnabled(paused);
@@ -2438,6 +2479,7 @@ void MainWindow::setAppearance(appearance::Mode m) {
 void MainWindow::applyEditorColors(bool dark) {
     dark_ = dark;
     updateLibraryBar();
+    applyToolIcons();
     palette_ = dark ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
     for (EditorWidget *ed : std::as_const(editors_)) ed->setEditorPalette(palette_);
     for (TerminalTab *t : terminals()) applyTerminalColors(t);

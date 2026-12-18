@@ -94,6 +94,14 @@ public:
     // VS Code runs its bundled debugpy. The two may be different Python
     // versions within what that debugpy supports (3.8 and up for 1.8).
     void setToolsPython(const QString &python) { toolsPython_ = python; }
+
+    // debugpy's justMyCode, read at start(). On (the default), Step Into
+    // steps over calls into installed packages and the standard library, and
+    // raised-exception stops stay in the user's code. Off, Step Into goes
+    // into library code, and Break on Raised Exceptions also stops on raises
+    // inside libraries.
+    void setJustMyCode(bool on) { justMyCode_ = on; }
+    bool justMyCode() const { return justMyCode_; }
     QString toolsPython() const { return toolsPython_; }
 
     // Exception breakpoint filters debugpy offers: "raised", "uncaught",
@@ -202,6 +210,7 @@ private:
     QString stderrTail_;       // last bit of stderr, for launch failures
     QString debugpyLogDir_;
     QString toolsPython_;
+    bool justMyCode_ = true;
     TerminalLauncher launcher_;
     bool runInTerminal_ = false;
     bool runningInTerminal_ = false;  // this run's choice, fixed at start()

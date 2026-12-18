@@ -45,12 +45,13 @@ set(CMAKE_AUTORCC ON)
 # CMakeLists, which would build the editor app as well.
 #
 # PINNED TO A COMMIT, not a branch: a build has to be reproducible, and a
-# moving pin turns anyeditqt's next push into a surprise here. 197e74e is the
-# merge of anyeditqt PR #3, the line-marker API this app is built on.
+# moving pin turns anyeditqt's next push into a surprise here. 57e7714 is the
+# merge of anyeditqt PR #4, EditorWidget's read-only mode (library files
+# the debugger steps into), on top of PR #3's line-marker API.
 include(FetchContent)
 FetchContent_Declare(anyeditqt
     GIT_REPOSITORY https://github.com/scottpeterman/anyeditqt.git
-    GIT_TAG 197e74e7cc4b84000a4f2de0dedcb4a77e917b72
+    GIT_TAG 57e7714c8a5fe48d3e7b65241d3ee009734171bf
 )
 FetchContent_GetProperties(anyeditqt)
 if(NOT anyeditqt_POPULATED)
@@ -204,6 +205,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_assist.cpp
         tests/test_readme.cpp
         tests/test_tools.cpp
+        tests/test_library.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

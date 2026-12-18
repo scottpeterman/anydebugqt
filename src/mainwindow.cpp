@@ -6,6 +6,9 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
+#include <QPushButton>
+#include <QHBoxLayout>
+#include <QFrame>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -30,6 +33,7 @@
 #include <QStandardPaths>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextCursor>
 #include <QToolBar>
@@ -63,6 +67,7 @@ constexpr int kExprRole = Qt::UserRole + 4;
 constexpr int kPathRole = Qt::UserRole + 5;  // Problems and References rows
 constexpr int kRowRole = Qt::UserRole + 6;
 constexpr int kColRole = Qt::UserRole + 7;  // evaluateName, or the expression
+constexpr int kLibraryRole = Qt::UserRole + 8;  // Call Stack: a library frame
 const char *kPlaceholder = "\u2026";  // the dummy child that makes an item expandable
 
 bool rowHas(const EditorWidget *ed, LM kind, int row) {
@@ -80,15 +85,38 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     const QString corpus = findGrammarCorpus();
     if (corpus.isEmpty() || !grammar_->loadFile(corpus.toStdString())) grammar_.reset();
 
-    tabs_ = new QTabWidget(this);
+    auto *central = new QWidget(this);
+    auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    // PyCharm's banner over a library file: where the debugger has taken you,
+    // that it is not yours to edit, and the way to edit it anyway.
+    libraryBar_ = new QFrame(central);
+    libraryBar_->setObjectName("libraryBar");
+    auto *barLayout = new QHBoxLayout(libraryBar_);
+    barLayout->setContentsMargins(8, 4, 8, 4);
+    libraryBarText_ = new QLabel(libraryBar_);
+    libraryBarText_->setObjectName("libraryBarText");
+    libraryBarText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    barLayout->addWidget(libraryBarText_, 1);
+    auto *editAnyway = new QPushButton(tr("Edit Anyway"), libraryBar_);
+    editAnyway->setObjectName("editAnyway");
+    connect(editAnyway, &QPushButton::clicked, this,
+            [this] { unlockLibraryEditor(currentEditor()); });
+    barLayout->addWidget(editAnyway);
+    libraryBar_->hide();
+    centralLayout->addWidget(libraryBar_);
+    tabs_ = new QTabWidget(central);
     tabs_->setDocumentMode(true);
     tabs_->setTabsClosable(true);
     tabs_->setMovable(true);
-    setCentralWidget(tabs_);
+    centralLayout->addWidget(tabs_, 1);
+    setCentralWidget(central);
     connect(tabs_, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         updateTitle();
         updateActions();
+        updateLibraryBar();
         // The tree follows the editor, as PyCharm's Always Select Opened File.
         if (project_ && !restoring_)
             if (EditorWidget *ed = currentEditor()) tree_->revealPath(pathOf(ed));
@@ -237,12 +265,17 @@ void MainWindow::buildActions() {
     add(&stopAct_, tr("S&top"), "stop", QKeySequence(Qt::SHIFT | Qt::Key_F5),
         [this] { stopDebugging(); });
     debug->addSeparator();
-    add(&overAct_, tr("Step &Over"), "stepOver", QKeySequence(Qt::Key_F10),
-        [this] { session_.stepOver(); });
-    add(&intoAct_, tr("Step &Into"), "stepInto", QKeySequence(Qt::Key_F11),
-        [this] { session_.stepInto(); });
-    add(&outAct_, tr("Step O&ut"), "stepOut", QKeySequence(Qt::SHIFT | Qt::Key_F11),
-        [this] { session_.stepOut(); });
+    // macOS takes F11 for Show Desktop, so a Mac keyboard never delivers it.
+    // There the keys are PyCharm's macOS ones: F8 over, F7 into, Shift+F8 out.
+#ifdef Q_OS_MACOS
+    const QKeySequence overKey(Qt::Key_F8), intoKey(Qt::Key_F7), outKey(Qt::SHIFT | Qt::Key_F8);
+#else
+    const QKeySequence overKey(Qt::Key_F10), intoKey(Qt::Key_F11),
+        outKey(Qt::SHIFT | Qt::Key_F11);
+#endif
+    add(&overAct_, tr("Step &Over"), "stepOver", overKey, [this] { session_.stepOver(); });
+    add(&intoAct_, tr("Step &Into"), "stepInto", intoKey, [this] { session_.stepInto(); });
+    add(&outAct_, tr("Step O&ut"), "stepOut", outKey, [this] { session_.stepOut(); });
     debug->addSeparator();
     add(&bpAct_, tr("Toggle &Breakpoint"), "toggleBreakpoint", QKeySequence(Qt::Key_F9),
         [this] {
@@ -260,6 +293,14 @@ void MainWindow::buildActions() {
         session_.setExceptionFilters(on ? QStringList{"raised", "uncaught"}
                                         : QStringList{"uncaught"});
     });
+
+    stepIntoLibAct_ = debug->addAction(tr("Step Into &Library Code"));
+    stepIntoLibAct_->setObjectName("stepIntoLibraries");
+    stepIntoLibAct_->setCheckable(true);
+    stepIntoLibAct_->setToolTip(tr("Step Into goes into installed packages and the standard "
+                                   "library, opened read-only. Break on Raised Exceptions then "
+                                   "also stops inside them. Takes effect on the next run."));
+    connect(stepIntoLibAct_, &QAction::toggled, this, [this] { saveSettings(); });
 
     runInTermAct_ = debug->addAction(tr("Run in &Terminal"));
     runInTermAct_->setObjectName("runInTerminal");
@@ -573,6 +614,8 @@ void MainWindow::loadSettings() {
     {
         const QSignalBlocker block(runInTermAct_);  // not a save mid-load
         runInTermAct_->setChecked(s.value("runInTerminal", false).toBool());
+        const QSignalBlocker block2(stepIntoLibAct_);
+        stepIntoLibAct_->setChecked(s.value("stepIntoLibraries", false).toBool());
     }
     if (s.contains("geometry")) restoreGeometry(s.value("geometry").toByteArray());
     if (s.contains("state")) restoreState(s.value("state").toByteArray());
@@ -596,6 +639,7 @@ void MainWindow::saveSettings() {
     QSettings s("anydebugqt", "anydebugqt");
     s.setValue("logTraffic", trafficAct_->isChecked());
     s.setValue("runInTerminal", runInTermAct_->isChecked());
+    s.setValue("stepIntoLibraries", stepIntoLibAct_->isChecked());
     if (project_) {
         captureWorkspace();
         QString err;
@@ -721,7 +765,7 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     if (LanguageService::isPythonPath(key) && (lang_.state() == LspClient::State::Stopped))
         restartLanguageServer();
     showDiagnosticBands(ed);
-    if (!restoring_) recents::addFile(key);
+    if (!restoring_ && !openingLibrary_) recents::addFile(key);
     const int idx = tabs_->addTab(ed, QFileInfo(key).fileName());
     tabs_->setTabToolTip(idx, key);
     tabs_->setCurrentIndex(idx);
@@ -777,6 +821,7 @@ void MainWindow::forceCloseEditor(EditorWidget *ed) {
     const int index = tabs_->indexOf(ed);
     const QString path = pathOf(ed);
     bpDirty_.remove(ed);
+    libraryEditors_.remove(ed);
     editors_.remove(path);
     lang_.removeEditor(ed);
     assist_->detach(ed);
@@ -896,11 +941,14 @@ void MainWindow::captureWorkspace() {
     project_->openFiles.clear();
     for (int i = 0; i < tabs_->count(); ++i) {
         auto *ed = qobject_cast<EditorWidget *>(tabs_->widget(i));
-        if (!ed) continue;
+        // Library tabs are where a debug run went, not files the user opened.
+        if (!ed || libraryEditors_.contains(ed)) continue;
         const aced::Position c = ed->cursor();
         project_->openFiles.append({pathOf(ed), c.row, c.column});
     }
-    project_->currentFile = currentEditor() ? pathOf(currentEditor()) : QString();
+    project_->currentFile = currentEditor() && !libraryEditors_.contains(currentEditor())
+                                ? pathOf(currentEditor())
+                                : QString();
     if (tree_->root() == project_->root()) project_->expanded = tree_->expandedPaths();
 }
 
@@ -1128,6 +1176,7 @@ void MainWindow::startOrContinue() {
     session_.setPython(python.isEmpty() ? defaultPython_ : python);
     session_.setToolsPython(settings_.toolsPython());
     session_.setRunInTerminal(runInTermAct_->isChecked());
+    session_.setJustMyCode(!stepIntoLibAct_->isChecked());
     const QString script = pathOf(ed);
     runScript_ = script;
     panel_->setCurrentWidget(consoleBox_);
@@ -1182,6 +1231,7 @@ void MainWindow::updateActions() {
     // the cursor makes Qt move focus and, on macOS, reset the input method,
     // and a field that is merely read-only keeps its text out of all that.
     runInTermAct_->setEnabled(idle);  // read at start; a mid-run change would mislead
+    stepIntoLibAct_->setEnabled(idle);  // likewise: justMyCode is a launch setting
     pythonEdit_->setReadOnly(!idle);
     argsEdit_->setReadOnly(!idle);
     // Switching projects mid-run would take the run's files away from it.
@@ -1219,6 +1269,12 @@ void MainWindow::onStopped(const QString &reason, const QString &description,
                                             .arg(f.line);
             auto *item = new QListWidgetItem(QStringLiteral("%1    %2").arg(f.name, where), stack_);
             item->setData(kFrameRole, f.id);
+            // Library frames greyed, as PyCharm does, so the user's own stand
+            // out in a deep stack.
+            if (f.path.isEmpty() || isLibraryPath(f.path)) {
+                item->setForeground(stack_->palette().color(QPalette::Disabled, QPalette::Text));
+                item->setData(kLibraryRole, true);
+            }
             item->setToolTip(f.path);
         }
         if (!frames.isEmpty()) stack_->setCurrentRow(0);  // blocked: no selectFrame
@@ -1279,6 +1335,73 @@ void MainWindow::clearPausedViews() {
     }
 }
 
+bool MainWindow::isLibraryPath(const QString &path) const {
+    if (path.isEmpty()) return false;
+    const QString p = QDir::fromNativeSeparators(DebugSession::normalizePath(path));
+    if (p.contains(QLatin1String("/site-packages/")) || p.contains(QLatin1String("/dist-packages/")))
+        return true;
+    QString root = project_ ? project_->root()
+                            : (runScript_.isEmpty() ? QString()
+                                                    : QFileInfo(DebugSession::normalizePath(runScript_))
+                                                          .absolutePath());
+    if (root.isEmpty()) return false;
+    root = QDir::fromNativeSeparators(root);
+    if (!root.endsWith('/')) root += '/';
+    return !p.startsWith(root);
+}
+
+EditorWidget *MainWindow::openFramePath(const QString &path) {
+    const bool wasOpen = editorForPath(path) != nullptr;
+    const bool library = !wasOpen && isLibraryPath(path);
+    openingLibrary_ = library;
+    EditorWidget *ed = openPath(path);
+    openingLibrary_ = false;
+    if (ed && library) {
+        ed->setReadOnly(true);
+        libraryEditors_.insert(ed);
+        const int i = tabs_->indexOf(ed);
+        if (i >= 0) {
+            tabs_->tabBar()->setTabTextColor(
+                i, tabs_->palette().color(QPalette::Disabled, QPalette::WindowText));
+            tabs_->setTabToolTip(i, tr("Library code, read-only: %1")
+                                        .arg(QDir::toNativeSeparators(pathOf(ed))));
+        }
+        updateLibraryBar();
+    }
+    return ed;
+}
+
+void MainWindow::unlockLibraryEditor(EditorWidget *ed) {
+    if (!ed || !libraryEditors_.remove(ed)) return;
+    ed->setReadOnly(false);
+    const int i = tabs_->indexOf(ed);
+    if (i >= 0) {
+        tabs_->tabBar()->setTabTextColor(i, QColor());
+        tabs_->setTabToolTip(i, pathOf(ed));
+    }
+    updateLibraryBar();
+    ed->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::updateLibraryBar() {
+    if (!libraryBar_) return;
+    EditorWidget *ed = currentEditor();
+    const bool show = ed && libraryEditors_.contains(ed);
+    if (show) {
+        libraryBarText_->setText(
+            tr("Library code, opened read-only by the debugger: %1")
+                .arg(QDir::toNativeSeparators(pathOf(ed))));
+        // Amber, light or dark to suit the appearance. Not the palette's
+        // highlight: this has to read as a warning in both.
+        libraryBar_->setStyleSheet(
+            dark_ ? QStringLiteral("QFrame#libraryBar { background: #4a3f14; }"
+                                   " QLabel#libraryBarText { color: #f0e0a0; }")
+                  : QStringLiteral("QFrame#libraryBar { background: #fff4c2; }"
+                                   " QLabel#libraryBarText { color: #3d3000; }"));
+    }
+    libraryBar_->setVisible(show);
+}
+
 void MainWindow::selectFrame(int index) {
     if (index < 0 || index >= frames_.size()) return;
     ++varsGen_;
@@ -1292,7 +1415,7 @@ void MainWindow::selectFrame(int index) {
     // selected. The band marks the frame being looked at.
     const auto &top = frames_.first();
     if (!top.path.isEmpty() && QFileInfo(top.path).isFile()) {
-        if (EditorWidget *ed = (index == 0) ? openPath(top.path) : editorForPath(top.path)) {
+        if (EditorWidget *ed = (index == 0) ? openFramePath(top.path) : editorForPath(top.path)) {
             Decoration d;
             d.editor = ed;
             d.markerId = ed->addLineMarker(top.line - 1, LM::ExecutionPoint);
@@ -1300,7 +1423,7 @@ void MainWindow::selectFrame(int index) {
         }
     }
     if (!frame.path.isEmpty() && QFileInfo(frame.path).isFile()) {
-        if (EditorWidget *ed = openPath(frame.path)) {
+        if (EditorWidget *ed = openFramePath(frame.path)) {
             Decoration d;
             d.editor = ed;
             d.highlightId = ed->addRowHighlight(frame.line - 1, palette_.executionLineColor());
@@ -2160,6 +2283,7 @@ void MainWindow::setAppearance(appearance::Mode m) {
 
 void MainWindow::applyEditorColors(bool dark) {
     dark_ = dark;
+    updateLibraryBar();
     palette_ = dark ? acedqt::Palette::tomorrowNight() : acedqt::Palette::dayfold();
     for (EditorWidget *ed : std::as_const(editors_)) ed->setEditorPalette(palette_);
     for (TerminalTab *t : terminals()) applyTerminalColors(t);

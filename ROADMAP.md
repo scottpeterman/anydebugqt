@@ -121,10 +121,10 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
-| PyCharm keymap | Step Over F8, Step Into F7, Smart Step Into Shift+F7, Step Out Shift+F8, Resume Cmd+Option+R, Toggle Breakpoint Cmd+F8, Run to Cursor Option+F9, Evaluate Option+F8 | n/a | Offer both keymaps; today's are VS Code's (F5, F10, F11). Make PyCharm's the default if that's what you use. Check each binding against PyCharm's own keymap before shipping. |
+| PyCharm keymap | Step Over F8, Step Into F7, Smart Step Into Shift+F7, Step Out Shift+F8, Resume Cmd+Option+R, Toggle Breakpoint Cmd+F8, Run to Cursor Option+F9, Evaluate Option+F8 | n/a | Offer both keymaps; today's are VS Code's (F5, F10, F11), except the step keys on macOS, which are already PyCharm's (F8, F7, Shift+F8) because macOS takes F11. Make PyCharm's the default if that's what you use. Check each binding against PyCharm's own keymap before shipping. |
 | Run to Cursor | Option+F9 | temporary breakpoint, then `continue` | DAP has no request for this; it's the standard workaround. Remove the temporary breakpoint when execution stops, wherever it stops. |
 | Smart Step Into | Choose which call on the line to step into | `stepInTargets`, then `stepIn` with `targetId` | debugpy supports both. |
-| Step Into My Code | Skips library frames | `justMyCode` (already on) | Add a toggle; turning `justMyCode` off makes plain Step Into reach library code. |
+| Step Into My Code | Skips library frames | `justMyCode` | Built as Debug → Step Into Library Code, a per-run toggle (app-wide, off by default). Library files open read-only under a bar with Edit Anyway (anyeditqt's `setReadOnly`); library frames are greyed in the Call Stack. |
 | Set Next Statement | Drag the arrow, or Jump to Line | `gotoTargets`, then `goto` | debugpy supports both. Moving to a line can skip code, so it should look and feel like a deliberate act. |
 | Return values | After stepping out, the returned value is shown in Variables | launch `showReturnValue: true` | One launch option, plus showing the value. |
 | Rerun | One button | `disconnect`, then launch again | Keep breakpoints and watches. |

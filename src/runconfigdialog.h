@@ -7,6 +7,11 @@
 // Paths are shown relative to the project root when they are inside it, and
 // stored absolute. A blank Working directory is the project root, a blank
 // Interpreter the project's.
+//
+// Run is Script (a .py file) or Module (python -m, PyCharm's "Module name"):
+// a dotted name, "sc2" or "sc2.tools.probe", with the working directory first
+// on sys.path, so a package in the project root imports as it does from a
+// shell there. Switching a package's __main__.py to Module fills in its name.
 #pragma once
 
 #include <QDialog>
@@ -14,6 +19,7 @@
 
 #include "project.h"
 
+class QComboBox;
 class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
@@ -37,6 +43,9 @@ public:
     QListWidget *list() const { return list_; }
     QLineEdit *nameField() const { return name_; }
     QLineEdit *scriptField() const { return script_; }
+    // Script or Module: what the selected configuration runs.
+    QComboBox *kindBox() const { return kind_; }
+    QLineEdit *moduleField() const { return module_; }
     QLineEdit *argsField() const { return args_; }
     QLineEdit *cwdField() const { return cwd_; }
     QLineEdit *interpreterField() const { return interp_; }
@@ -56,6 +65,7 @@ private:
     void browseScript();
     void browseCwd();
     void updateEnabled();
+    void showKind(bool module);
 
     const Project &project_;
     QString newScript_;
@@ -68,7 +78,10 @@ private:
     QPushButton *removeBtn_ = nullptr;
     QWidget *form_ = nullptr;
     QLineEdit *name_ = nullptr;
+    QComboBox *kind_ = nullptr;
     QLineEdit *script_ = nullptr;
+    QWidget *scriptRow_ = nullptr;
+    QLineEdit *module_ = nullptr;
     QLineEdit *args_ = nullptr;
     QLineEdit *cwd_ = nullptr;
     QLineEdit *interp_ = nullptr;

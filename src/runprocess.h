@@ -57,6 +57,9 @@ public:
     // script's folder, as a debug run's does.
     bool start(const QString &script, const QStringList &args = {},
                const QString &workingDir = QString());
+    // python -m `module`, in `workingDir` (required: it is what puts the
+    // project's packages on sys.path).
+    bool startModule(const QString &module, const QStringList &args, const QString &workingDir);
     // Asks the script to end (SIGTERM; on Windows, which has no such thing
     // for a console program, a kill), then kills it if it is still there
     // after two seconds.
@@ -77,6 +80,7 @@ Q_SIGNALS:
     void terminated(int exitCode, bool killed);
 
 private:
+    bool startArgv(const QStringList &argv, const QString &cwd, const QString &tabName);
     void setState(State s);
     void finish(int exitCode);
 

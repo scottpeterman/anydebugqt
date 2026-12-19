@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 
 #include "fsutil.h"
@@ -110,8 +111,11 @@ bool Project::open(const QString &rootPath, QString *error) {
         RunConfig c;
         c.name = o.value("name").toString().trimmed();
         const QString script = o.value("script").toString();
-        if (c.name.isEmpty() || script.isEmpty() || runIndex(c.name) >= 0) continue;
-        c.script = absolute(script);
+        const QString module = o.value("module").toString().trimmed();
+        if (c.name.isEmpty() || (script.isEmpty() && module.isEmpty()) || runIndex(c.name) >= 0)
+            continue;
+        if (!module.isEmpty()) c.module = module;
+        else c.script = absolute(script);
         c.args = o.value("args").toString();
         const QString cwd = o.value("cwd").toString();
         c.cwd = cwd.isEmpty() ? QString() : absolute(cwd);
@@ -151,7 +155,9 @@ bool Project::save(QString *error) const {
     if (projectReadable_) {
         QJsonArray configs;
         for (const RunConfig &c : runConfigs) {
-            QJsonObject o{{"name", c.name}, {"script", relative(c.script)}, {"args", c.args}};
+            QJsonObject o{{"name", c.name}, {"args", c.args}};
+            if (!c.module.isEmpty()) o.insert("module", c.module);
+            else o.insert("script", relative(c.script));
             if (!c.cwd.isEmpty()) o.insert("cwd", relative(c.cwd));
             if (!c.interpreter.trimmed().isEmpty()) o.insert("interpreter", c.interpreter);
             configs.append(o);
@@ -218,8 +224,53 @@ int Project::runIndex(const QString &n) const {
 int Project::runIndexForScript(const QString &script) const {
     const QString s = DebugSession::normalizePath(script);
     for (int i = 0; i < runConfigs.size(); ++i)
-        if (DebugSession::normalizePath(runConfigs[i].script) == s) return i;
+        if (runConfigs[i].module.isEmpty() && DebugSession::normalizePath(runConfigs[i].script) == s)
+            return i;
     return -1;
+}
+
+int Project::runIndexForModule(const QString &module) const {
+    for (int i = 0; i < runConfigs.size(); ++i)
+        if (!module.isEmpty() && runConfigs[i].module == module) return i;
+    return -1;
+}
+
+int Project::ensureModuleRunConfig(const QString &module) {
+    const int i = runIndexForModule(module);
+    if (i >= 0) return i;
+    RunConfig c;
+    c.name = uniqueRunName(module);
+    c.module = module;
+    runConfigs.append(c);
+    return runConfigs.size() - 1;
+}
+
+int Project::runIndexForFile(const QString &path) const {
+    const QString m = moduleForMain(path);
+    return m.isEmpty() ? runIndexForScript(path) : runIndexForModule(m);
+}
+
+int Project::ensureRunConfigForFile(const QString &path, const QString &a) {
+    const QString m = moduleForMain(path);
+    if (m.isEmpty()) return ensureRunConfig(path, a);
+    const int i = ensureModuleRunConfig(m);
+    if (runConfigs[i].args.isEmpty()) runConfigs[i].args = a;
+    return i;
+}
+
+QString Project::moduleFor(const QString &root, const QString &path) {
+    if (root.isEmpty()) return {};
+    const QFileInfo fi(DebugSession::normalizePath(path));
+    if (fi.fileName() != QLatin1String("__main__.py")) return {};
+    const QString rel = QDir(DebugSession::normalizePath(root)).relativeFilePath(fi.absolutePath());
+    if (rel.isEmpty() || rel == QLatin1String(".") || rel.startsWith(QLatin1String("..")) ||
+        QDir::isAbsolutePath(rel))
+        return {};
+    static const QRegularExpression ident(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*$"));
+    const QStringList parts = rel.split(QLatin1Char('/'));
+    for (const QString &p : parts)
+        if (!ident.match(p).hasMatch()) return {};
+    return parts.join(QLatin1Char('.'));
 }
 
 QString Project::uniqueRunName(const QString &base) const {

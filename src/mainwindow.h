@@ -361,6 +361,7 @@ private:
         QString key;
         QString title;
         QString script;
+        QString module;  // set: python -m module, and script is empty
         QString args;
         QString cwd;
         QString python;

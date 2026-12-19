@@ -34,13 +34,18 @@ public:
     // is the project root; an empty interpreter is the project's.
     struct RunConfig {
         QString name;
+        // A script's path, or with `module` set (below), empty.
         QString script;
         QString args;
         QString cwd;
         QString interpreter;  // as typed, like Project::interpreter
+        // A module run as python -m instead of a script: a dotted name, "sc2"
+        // or "sc2.tools.probe". Last, so brace-initialized configurations
+        // written before it keep their meaning.
+        QString module;
         bool operator==(const RunConfig &o) const {
-            return name == o.name && script == o.script && args == o.args && cwd == o.cwd &&
-                   interpreter == o.interpreter;
+            return name == o.name && script == o.script && module == o.module &&
+                   args == o.args && cwd == o.cwd && interpreter == o.interpreter;
         }
     };
 
@@ -101,6 +106,20 @@ public:
     // The configuration for `script`, added (named after the file, with
     // `args`) if there is none yet. Its index.
     int ensureRunConfig(const QString &absoluteScript, const QString &args);
+    int runIndexForModule(const QString &module) const;
+    // The same for a module run, named after the module.
+    int ensureModuleRunConfig(const QString &module);
+    // The dotted module a package's __main__.py runs as with python -m: the
+    // folders from the root down to it, "sc2" for <root>/sc2/__main__.py.
+    // Empty for a file that is not a __main__.py inside a folder of the
+    // project, or a folder name that is not a Python identifier.
+    QString moduleForMain(const QString &absolutePath) const { return moduleFor(root_, absolutePath); }
+    static QString moduleFor(const QString &root, const QString &absolutePath);
+    // For a file started from the tree, the editor or Current File: a
+    // package's __main__.py as its module (run as a plain script its own
+    // imports break), anything else as a script.
+    int runIndexForFile(const QString &absolutePath) const;
+    int ensureRunConfigForFile(const QString &absolutePath, const QString &args);
     // A file or folder moved in the tree: scripts and working folders follow.
     // True if any configuration changed.
     bool renamePath(const QString &from, const QString &to);

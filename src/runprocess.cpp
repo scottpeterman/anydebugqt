@@ -82,12 +82,31 @@ bool RunProcess::start(const QString &script, const QStringList &args, const QSt
         Q_EMIT errorOccurred(tr("no such script: %1").arg(script));
         return false;
     }
+    return startArgv(QStringList{fi.absoluteFilePath()} + args,
+                     workingDir.isEmpty() ? fi.absolutePath() : workingDir, fi.fileName());
+}
+
+bool RunProcess::startModule(const QString &module, const QStringList &args,
+                             const QString &workingDir) {
+    if (isActive()) {
+        Q_EMIT errorOccurred(tr("already running"));
+        return false;
+    }
+    if (module.trimmed().isEmpty() || workingDir.isEmpty()) {
+        Q_EMIT errorOccurred(tr("a module run needs a module name and a working directory"));
+        return false;
+    }
+    // python -m: the working directory goes first on sys.path, so a package
+    // in the project root imports, as it does from a shell in that folder.
+    return startArgv(QStringList{QStringLiteral("-m"), module.trimmed()} + args, workingDir,
+                     module.trimmed());
+}
+
+bool RunProcess::startArgv(const QStringList &argv, const QString &cwd, const QString &tabName) {
     const QString interpreter = DebugSession::interpreterPath(python_);
-    const QString cwd = workingDir.isEmpty() ? fi.absolutePath() : workingDir;
     // Unbuffered for the Console, so print() shows up as it happens rather
     // than when a pipe buffer fills; UTF-8 so a Windows console code page
     // never mangles it. In a terminal Python is line-buffered on its own.
-    const QStringList argv = QStringList{fi.absoluteFilePath()} + args;
     stopping_ = false;
     killed_ = false;
     terminal_ = nullptr;
@@ -101,7 +120,7 @@ bool RunProcess::start(const QString &script, const QStringList &args, const QSt
         QString err;
         TerminalTab *t = launcher_(QStringList{interpreter} + argv, cwd,
                                    {QStringLiteral("PYTHONIOENCODING=utf-8")},
-                                   fi.fileName(), &err);
+                                   tabName, &err);
         if (!t) {
             Q_EMIT errorOccurred(tr("cannot start in a terminal: %1").arg(err));
             finish(-1);

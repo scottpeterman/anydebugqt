@@ -290,7 +290,9 @@ QMenu *MainWindow::buildEditorMenu(EditorWidget *ed, const QPoint &viewportPos) 
     // Run and Debug this file, as the tree's menu does: its configuration,
     // added if it has none, becomes the selected one.
     if (LanguageService::isPythonPath(path)) {
-        const QString name = QFileInfo(path).fileName();
+        // A package's __main__.py starts as its module, and says so.
+        const QString module = project_ ? project_->moduleForMain(path) : QString();
+        const QString name = module.isEmpty() ? QFileInfo(path).fileName() : module;
         QAction *run = menu->addAction(tr("Run '%1'").arg(name), this,
                                        [this, path] { runFile(path); });
         run->setObjectName("menuRunFile");

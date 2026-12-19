@@ -132,6 +132,9 @@ public:
     // even launch; later failures arrive as errorOccurred + terminated.
     bool start(const QString &script, const QStringList &args = {},
                const QString &workingDir = QString());
+    // python -m `module` under the debugger, in `workingDir` (required: it is
+    // what puts the project's packages on sys.path). debugpy's "module" launch.
+    bool startModule(const QString &module, const QStringList &args, const QString &workingDir);
     // Ends the run: DAP disconnect with terminateDebuggee, then a kill if the
     // process has not gone within two seconds.
     void stop();
@@ -187,6 +190,9 @@ Q_SIGNALS:
                             const QVector<DebugSession::BreakpointResult> &results);
 
 private:
+    // The launch request: `kind` is "program" (a script path) or "module".
+    bool startLaunch(const QString &kind, const QString &target, const QStringList &args,
+                     const QString &cwd);
     void setState(State s);
     void onAdapterStarted();
     void onEvent(const QString &event, const QJsonObject &body);

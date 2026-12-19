@@ -19,7 +19,7 @@ using acedqt::EditorWidget;
 
 namespace {
 
-bool paused(MainWindow *w) { return w->session()->state() == DebugSession::State::Stopped; }
+bool paused(MainWindow *w) { return (w->pausedSession() != nullptr); }
 
 QTreeWidgetItem *childNamed(QTreeWidgetItem *parent, const QString &name) {
     for (int i = 0; i < parent->childCount(); ++i)
@@ -57,7 +57,7 @@ struct PausedValues {
     }
     ~PausedValues() {
         w->stopDebugging();
-        waitFor([&] { return !w->session()->isActive(); }, 10000);
+        waitFor([&] { return !w->isRunning(); }, 10000);
         delete w;
     }
     QTreeWidgetItem *local(const QString &name) {

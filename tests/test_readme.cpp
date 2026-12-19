@@ -144,9 +144,10 @@ TEST(readme_feature_screenshots) {
     // report, and View Value on INTERFACES.
     w.toggleBreakpoint(ed, 21);  // report["jumbo"] += jumbo
     int stops = 0;
-    QObject::connect(w.session(), &DebugSession::stopped, [&] { ++stops; });
-    const auto paused = [&] { return w.session()->state() == DebugSession::State::Stopped; };
+    const auto paused = [&] { return (w.pausedSession() != nullptr); };
     w.findChild<QAction *>("start")->trigger();
+    // The run's session exists once it has started.
+    QObject::connect(w.session(), &DebugSession::stopped, [&] { ++stops; });
     CHECK(waitFor([&] { return stops == 1 && paused(); }, 30000));
     for (int want = 2; want <= 3; ++want) {
         w.findChild<QAction *>("start")->trigger();
@@ -188,7 +189,7 @@ TEST(readme_feature_screenshots) {
         shoot(&w, shot + "-evaluate.png", QRect(0, 0, 1400, 860));
     }
     w.stopDebugging();
-    waitFor([&] { return !w.session()->isActive(); }, 10000);
+    waitFor([&] { return !w.isRunning(); }, 10000);
 
     // Run/Debug Configurations, over the window, with two configurations.
     if (Project *p = w.project()) {

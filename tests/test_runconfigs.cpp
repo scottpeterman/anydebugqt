@@ -86,12 +86,12 @@ struct Window {
     ~Window() {
         if (!w) return;
         w->stopDebugging();
-        waitFor([&] { return !w->session()->isActive(); }, 10000);
+        waitFor([&] { return !w->isRunning(); }, 10000);
         delete w;
     }
     QAction *action(const char *name) const { return w->findChild<QAction *>(name); }
-    bool paused() const { return w->session()->state() == DebugSession::State::Stopped; }
-    bool idle() const { return w->session()->state() == DebugSession::State::Idle; }
+    bool paused() const { return (w->pausedSession() != nullptr); }
+    bool idle() const { return !w->isRunning(); }
     bool stoppedAt(EditorWidget *ed, int row) const {
         if (!ed || !paused()) return false;
         const auto rows = ed->lineMarkerRows(LM::ExecutionPoint);
@@ -101,7 +101,11 @@ struct Window {
         w->stopDebugging();
         waitFor([&] { return idle(); }, 10000);
     }
-    QString console() const { return w->consoleView()->toPlainText(); }
+    QString console() const {
+        // The selected run's output, else the app's messages ("no such script").
+        return (w->runConsole() ? w->runConsole()->toPlainText() + "\n" : QString()) +
+               w->consoleView()->toPlainText();
+    }
 };
 
 }  // namespace
@@ -194,7 +198,7 @@ TEST(start_runs_the_selected_config_whatever_tab_is_in_front) {
     CHECK(run.w->currentEditor() == run.help);
     run.action("start")->trigger();
     CHECK(waitFor([&] { return run.stoppedAt(run.help, 1); }, 30000));
-    CHECK(run.console().contains("--- main"));
+    CHECK(run.console().contains("--- debug main"));
 }
 
 TEST(the_args_field_edits_the_selected_config) {
@@ -358,16 +362,20 @@ TEST(the_toolbar_shows_icons_with_names_and_keys_in_tooltips) {
     if (!run.ok) return;
     auto *tb = run.w->findChild<QToolBar *>("debugToolbar");
     CHECK(tb->toolButtonStyle() == Qt::ToolButtonIconOnly);
-    for (const char *name : {"start", "pause", "stop", "stepOver", "stepInto", "stepOut",
+    for (const char *name : {"run", "start", "pause", "stop", "stepOver", "stepInto", "stepOut",
                              "toggleBreakpoint", "runInTerminal"}) {
         QAction *a = run.action(name);
         CHECK(a && !a->icon().isNull());
         if (a) CHECK(!a->icon().pixmap(QSize(18, 18)).isNull());
     }
     CHECK(run.action("stepInto")->toolTip().startsWith("Step Into ("));
-    CHECK(run.action("start")->toolTip().startsWith("Start ("));
+    CHECK(run.action("start")->toolTip().startsWith("Debug ("));
+    CHECK(run.action("run")->toolTip().startsWith("Run ("));
+    // Run's triangle and Debug's bug are different pictures.
+    CHECK(run.action("run")->icon().pixmap(QSize(18, 18)).toImage() !=
+          run.action("start")->icon().pixmap(QSize(18, 18)).toImage());
 
-    // Paused: Start becomes Continue, icon and tooltip with it.
+    // Paused: Debug becomes Continue, icon and tooltip with it.
     const qint64 startKey = run.action("start")->icon().pixmap(QSize(18, 18)).toImage().cacheKey();
     run.w->toggleBreakpoint(run.help, 1);
     run.w->openPath(run.tree.main);

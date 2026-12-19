@@ -50,9 +50,9 @@ QString kindLetter(int kind) {
 
 }  // namespace
 
-CodeAssist::CodeAssist(LanguageService *lang, DebugSession *session, std::function<int()> frameId,
-                       QObject *parent)
-    : QObject(parent), lang_(lang), session_(session), frameId_(std::move(frameId)) {
+CodeAssist::CodeAssist(LanguageService *lang, std::function<DebugSession *()> session,
+                       std::function<int()> frameId, QObject *parent)
+    : QObject(parent), lang_(lang), session_(std::move(session)), frameId_(std::move(frameId)) {
     autoTimer_.setSingleShot(true);
     autoTimer_.setInterval(150);
     connect(&autoTimer_, &QTimer::timeout, this, [this] {
@@ -591,8 +591,9 @@ void CodeAssist::hoverAt(EditorWidget *ed, const QPoint &viewportPos, const QPoi
     };
     // Paused: the live value first, the documentation if it will not evaluate
     // here (a name from another frame, or not a value at all).
-    if (!expr.isEmpty() && session_->state() == DebugSession::State::Stopped) {
-        session_->evaluate(expr, frameId_(), "hover",
+    DebugSession *session = session_ ? session_() : nullptr;
+    if (!expr.isEmpty() && session && session->state() == DebugSession::State::Stopped) {
+        session->evaluate(expr, frameId_(), "hover",
                            [expr, finish, docsHover](DebugSession::EvalResult r) {
             if (!r.ok) {
                 docsHover();

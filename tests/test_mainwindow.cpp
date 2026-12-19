@@ -77,11 +77,11 @@ QTreeWidgetItem *child(QTreeWidgetItem *parent, const QString &name) {
     return nullptr;
 }
 
-bool paused(MainWindow *w) { return w->session()->state() == DebugSession::State::Stopped; }
+bool paused(MainWindow *w) { return (w->pausedSession() != nullptr); }
 
 void finish(MainWindow *w) {
     w->stopDebugging();
-    waitFor([&] { return !w->session()->isActive(); }, 10000);
+    waitFor([&] { return !w->isRunning(); }, 10000);
     delete w;
 }
 
@@ -166,9 +166,9 @@ TEST(a_debug_run_shows_where_it_stopped_and_what_is_in_scope) {
     CHECK(!rowHas(ed, LM::Breakpoint, 10));
     pump(400);          // let the coalesced setBreakpoints go out
     action(w, "start")->trigger();
-    CHECK(waitFor([&] { return !w->session()->isActive(); }, 30000));
-    CHECK(w->consoleView()->toPlainText().contains("done 6"));
-    CHECK(w->consoleView()->toPlainText().contains("exited with code 0"));
+    CHECK(waitFor([&] { return !w->isRunning(); }, 30000));
+    CHECK(w->runConsole()->toPlainText().contains("done 6"));
+    CHECK(w->runConsole()->toPlainText().contains("exited with code 0"));
     // Nothing left behind in the editor or the docks.
     CHECK(ed->lineMarkerRows(LM::ExecutionPoint).empty());
     CHECK_EQ(w->stackView()->count(), 0);
@@ -199,7 +199,7 @@ TEST(the_repl_evaluates_in_the_selected_frame) {
     CHECK(waitFor([&] { return paused(w); }, 30000));
     w->replField()->setText("sum(items) * 2");
     emit w->replField()->returnPressed();
-    CHECK(waitFor([&] { return w->consoleView()->toPlainText().contains("\n12\n"); }, 10000));
+    CHECK(waitFor([&] { return w->runConsole()->toPlainText().contains("\n12\n"); }, 10000));
     finish(w);
 }
 
@@ -211,7 +211,7 @@ TEST(an_uncaught_exception_pauses_on_the_raising_line) {
     action(w, "start")->trigger();
     CHECK(waitFor([&] { return paused(w); }, 30000));
     CHECK(rowHas(ed, LM::ExecutionPoint, 1));
-    CHECK(w->consoleView()->toPlainText().contains("exception"));
+    CHECK(w->runConsole()->toPlainText().contains("exception"));
     // Shot for eyeballing, when asked for.
     const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
     if (!shot.isEmpty()) w->grab().save(shot + "-exception.png");
@@ -251,7 +251,7 @@ TEST(log_debugger_traffic_shows_the_dap_messages_in_their_own_tab) {
     clickLane(ed, 10);
     CHECK(w->bottomPanel()->indexOf(w->debugLogView()) < 0);
     action(w, "logTraffic")->setChecked(true);
-    // After Console and Problems.
+    // After Messages and Problems.
     CHECK_EQ(w->bottomPanel()->indexOf(w->debugLogView()), 2);
     action(w, "start")->trigger();
     CHECK(waitFor([&] { return paused(w); }, 30000));
@@ -261,8 +261,8 @@ TEST(log_debugger_traffic_shows_the_dap_messages_in_their_own_tab) {
     CHECK(log.contains("<<< {"));
     // Incoming is shown as debugpy sent it, which puts a space after colons.
     CHECK(log.contains("\"stopped\""));
-    // The console keeps the program's output and the app's own notes only.
-    const QString console = w->consoleView()->toPlainText();
+    // The run's tab keeps the program's output and the app's notes about it.
+    const QString console = w->runConsole()->toPlainText();
     CHECK(!console.contains(">>> {"));
     CHECK(console.contains("debugpy logs: "));
     action(w, "logTraffic")->setChecked(false);  // not left on for later cases

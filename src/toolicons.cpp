@@ -66,6 +66,25 @@ void draw(QPainter &p, Kind k, bool dark, bool disabled) {
         if (k == Kind::Continue) p.fillRect(QRectF(2, 2.5, 2.2, 11), col(c.green));
         break;
     }
+    case Kind::Debug: {
+        // A beetle seen from above: legs, a body, a head, two feelers.
+        const QColor g = col(c.green);
+        stroke(g, 1.3);
+        for (qreal y : {6.2, 9.0, 11.8}) {
+            p.drawLine(QPointF(2.0, y - 0.6), QPointF(4.6, y));
+            p.drawLine(QPointF(14.0, y - 0.6), QPointF(11.4, y));
+        }
+        p.drawLine(QPointF(6.6, 3.6), QPointF(5.2, 1.6));
+        p.drawLine(QPointF(9.4, 3.6), QPointF(10.8, 1.6));
+        p.setPen(Qt::NoPen);
+        p.setBrush(g);
+        p.drawEllipse(QPointF(8, 4.6), 2.3, 1.8);
+        p.drawEllipse(QRectF(4.2, 5.6, 7.6, 9.0));
+        // The split between the wing cases, so it reads as a bug at 16 px.
+        stroke(dark ? QColor("#2b2d30") : QColor("#ffffff"), 0.9);
+        p.drawLine(QPointF(8, 6.6), QPointF(8, 13.8));
+        break;
+    }
     case Kind::Pause:
         p.fillRect(QRectF(3.5, 2.5, 3, 11), col(c.blue));
         p.fillRect(QRectF(9.5, 2.5, 3, 11), col(c.blue));

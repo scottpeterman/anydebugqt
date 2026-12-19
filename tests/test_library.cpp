@@ -75,7 +75,7 @@ struct LibraryRun {
         if (!w) return;
         action("stepIntoLibraries")->setChecked(false);  // QSettings: not left on for later cases
         w->stopDebugging();
-        waitFor([&] { return !w->session()->isActive(); }, 10000);
+        waitFor([&] { return !w->isRunning(); }, 10000);
         delete w;
     }
     static void put(const QString &path, const QByteArray &data) {
@@ -83,7 +83,7 @@ struct LibraryRun {
         if (f.open(QIODevice::WriteOnly)) f.write(data);
     }
     QAction *action(const char *name) const { return w->findChild<QAction *>(name); }
-    bool paused() const { return w->session()->state() == DebugSession::State::Stopped; }
+    bool paused() const { return (w->pausedSession() != nullptr); }
     bool stoppedAt(EditorWidget *ed, int row) const {
         if (!ed || !paused()) return false;
         const auto rows = ed->lineMarkerRows(LM::ExecutionPoint);
@@ -163,7 +163,7 @@ TEST(step_into_library_code_opens_it_read_only_behind_the_bar) {
     // Toggling Run in Terminal saves the settings, the workspace included.
     // It is enabled only when idle, so the run is stopped first.
     run.w->stopDebugging();
-    CHECK(waitFor([&] { return !run.w->session()->isActive(); }, 10000));
+    CHECK(waitFor([&] { return !run.w->isRunning(); }, 10000));
     run.action("runInTerminal")->toggle();
     run.action("runInTerminal")->toggle();
     bool listed = false;

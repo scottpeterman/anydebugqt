@@ -46,7 +46,7 @@ QAction *action(MainWindow *w, const char *name) {
 
 void finish(MainWindow *w) {
     w->stopDebugging();
-    waitFor([&] { return !w->session()->isActive(); }, 10000);
+    waitFor([&] { return !w->isRunning(); }, 10000);
     delete w;
 }
 
@@ -93,12 +93,13 @@ QString writeFile(const QString &path, const QByteArray &data) {
 
 }  // namespace
 
-TEST(the_console_is_the_first_tab_and_cannot_be_closed) {
+TEST(messages_is_the_first_tab_and_cannot_be_closed) {
     auto *w = makeWindow();
     QTabWidget *p = w->bottomPanel();
-    // Console, then Problems; neither closes.
+    // Messages, then Problems; neither closes.
     CHECK_EQ(p->count(), 2);
-    CHECK(p->widget(0)->isAncestorOf(w->consoleView()));
+    CHECK(p->widget(0) == static_cast<QWidget *>(w->consoleView()));
+    CHECK_EQ(p->tabText(0), QStringLiteral("Messages"));
     CHECK(p->widget(1) == static_cast<QWidget *>(w->problemsView()));
     CHECK(p->tabBar()->tabButton(0, QTabBar::RightSide) == nullptr);
     CHECK(p->tabBar()->tabButton(1, QTabBar::RightSide) == nullptr);
@@ -220,7 +221,7 @@ TEST(closing_a_terminal_tab_removes_it) {
     if (!t) { CHECK(false); finish(w); return; }
     QPointer<TerminalTab> guard(t);
     Q_EMIT w->bottomPanel()->tabCloseRequested(w->bottomPanel()->indexOf(t));
-    CHECK_EQ(w->bottomPanel()->count(), 2);  // Console and Problems
+    CHECK_EQ(w->bottomPanel()->count(), 2);  // Messages and Problems
     // deleteLater() is only honoured from an event loop; the tests have none.
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(guard.isNull());
@@ -251,10 +252,10 @@ TEST(run_in_terminal_gives_the_script_stdin) {
         t->send(who.toUtf8() + "\r");
         CHECK(shows(t, "hello " + who));
         CHECK(previous.isNull() || w->bottomPanel()->indexOf(previous) < 0);
-        CHECK(waitFor([&] { return !w->session()->isActive(); }, 20000));
-        // Shown in the terminal, not echoed into the console as well.
-        CHECK(!w->consoleView()->toPlainText().contains("hello " + who));
-        CHECK(w->consoleView()->toPlainText().contains("exited with code 0"));
+        CHECK(waitFor([&] { return !w->isRunning(); }, 20000));
+        // Shown in the terminal, not echoed into the run's tab as well.
+        CHECK(!w->runConsole()->toPlainText().contains("hello " + who));
+        CHECK(w->runConsole()->toPlainText().contains("exited with code 0"));
         // The next run reuses the tab.
         CHECK_EQ(w->terminals().size(), 1);
     }
@@ -301,11 +302,11 @@ TEST(stopping_a_terminal_run_labels_the_tab_stopped) {
                   30000));
     QPointer<TerminalTab> t = w->runTerminal();
     w->stopDebugging();
-    CHECK(waitFor([&] { return !w->session()->isActive(); }, 10000));
+    CHECK(waitFor([&] { return !w->isRunning(); }, 10000));
     CHECK(waitFor([&] {
         return t && w->bottomPanel()->tabText(w->bottomPanel()->indexOf(t)).endsWith("(stopped)");
     }, 10000));
-    CHECK(!w->consoleView()->toPlainText().contains("Traceback"));
+    CHECK(!w->runConsole()->toPlainText().contains("Traceback"));
     action(w, "runInTerminal")->setChecked(false);
     finish(w);
 }

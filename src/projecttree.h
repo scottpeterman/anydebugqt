@@ -75,6 +75,7 @@ public:
 signals:
     void fileOpenRequested(const QString &path);
     void debugRequested(const QString &path);
+    void runRequested(const QString &path);
     void pathRenamed(const QString &from, const QString &to);
     void pathRemoved(const QString &path);
     void errorOccurred(const QString &message);

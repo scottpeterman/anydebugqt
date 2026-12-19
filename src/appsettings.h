@@ -65,8 +65,12 @@ public:
     FontSpec terminalFontSpec() const { return terminal_; }
     // tools.python as written, with a leading ~/ expanded. Empty: unset.
     QString toolsPython() const { return toolsPython_; }
-    // "splash": the launch splash. True unless set to false.
-    bool splash() const { return splash_; }
+    // "splash": the launch splash. true (the default) shows it for
+    // kSplashSeconds, false turns it off, and a number is how many seconds
+    // it stays up at the least.
+    static constexpr double kSplashSeconds = 4.0;
+    bool splash() const { return splashSeconds_ > 0; }
+    double splashSeconds() const { return splashSeconds_; }
 
     // The spec applied to a base font: `base` with the family and size
     // replaced where the spec gives them.
@@ -87,7 +91,7 @@ private:
     FontSpec editor_;
     FontSpec terminal_;
     QString toolsPython_;
-    bool splash_ = true;
+    double splashSeconds_ = kSplashSeconds;
     QFileSystemWatcher watcher_;
     QTimer debounce_;
 };

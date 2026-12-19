@@ -106,7 +106,7 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
   }
   ```
 
-- **Splash:** the mountain lion at launch, with the version and what is loading, for at least a second and a half; a click dismisses it. `"splash": false` in the same file, or `--no-splash` on the command line, starts without it.
+- **Splash:** the mountain lion at launch, with the version and what is loading, for 4 seconds; a click dismisses it sooner. `"splash"` in the same file is `true` (4 seconds), a number of seconds (0 to 30), or `false`; `--no-splash` on the command line also starts without it.
 - **Tools interpreter:** `tools.python` in the same file is the Python that has debugpy and jedi-language-server (see Requirements). Saving a new one restarts the language server under it; the debugger uses it from the next run.
 
   A file that doesn't parse is reported in Messages and left as it is; the fonts already in use stay.

@@ -7,7 +7,8 @@
 //
 // Sized to the screen: 840 points wide, or 60% of the screen on a small one
 // (a Pi's 7" panel), drawn from the full 1672 px image so it is sharp on a
-// Retina display. Off with "splash": false in settings.json or --no-splash.
+// Retina display. Up for 4 seconds, or "splash": <seconds> in settings.json;
+// off with "splash": false or --no-splash. A click dismisses it.
 #pragma once
 
 #include <QElapsedTimer>

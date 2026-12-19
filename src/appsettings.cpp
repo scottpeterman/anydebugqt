@@ -147,7 +147,7 @@ bool AppSettings::load(QString *error) {
         }
         ui_ = editor_ = terminal_ = FontSpec{};
         toolsPython_.clear();
-        splash_ = true;
+        splashSeconds_ = kSplashSeconds;
         watch();
         return true;
     }
@@ -183,17 +183,28 @@ bool AppSettings::load(QString *error) {
         if (error) *error = QDir::toNativeSeparators(path_) + ": " + err;
         return false;
     }
-    // Missing (a file from before 0.4.0) is on; anything but a bool is an error.
+    // Missing (a file from before 0.4.0) is on. true or false, or seconds
+    // from 0 (off) to 30; anything else is an error.
     const QJsonValue splash = doc.object().value("splash");
-    if (!splash.isUndefined() && !splash.isNull() && !splash.isBool()) {
-        if (error) *error = QDir::toNativeSeparators(path_) + ": splash is not true or false";
+    double seconds = kSplashSeconds;
+    if (splash.isBool()) {
+        seconds = splash.toBool() ? kSplashSeconds : 0;
+    } else if (splash.isDouble()) {
+        seconds = splash.toDouble();
+        if (seconds < 0 || seconds > 30) {
+            if (error) *error = QDir::toNativeSeparators(path_) + ": splash seconds must be 0 to 30";
+            return false;
+        }
+    } else if (!splash.isUndefined() && !splash.isNull()) {
+        if (error)
+            *error = QDir::toNativeSeparators(path_) + ": splash is not true, false or seconds";
         return false;
     }
     ui_ = ui;
     editor_ = editor;
     terminal_ = terminal;
     toolsPython_ = tools;
-    splash_ = splash.isBool() ? splash.toBool() : true;
+    splashSeconds_ = seconds;
     return true;
 }
 

@@ -75,11 +75,37 @@ TEST(settings_json_splash_key_defaults_on_and_can_be_turned_off) {
         CHECK(a.load());
         CHECK(a.splash());
     }
+    sf.write(R"({"splash": 2.5})");  // seconds
+    {
+        AppSettings a;
+        CHECK(a.load());
+        CHECK(a.splash());
+        CHECK(a.splashSeconds() == 2.5);
+    }
+    sf.write(R"({"splash": 0})");  // zero seconds is off
+    {
+        AppSettings a;
+        CHECK(a.load());
+        CHECK(!a.splash());
+    }
+    sf.write(R"({"splash": true})");
+    {
+        AppSettings a;
+        CHECK(a.load());
+        CHECK(a.splashSeconds() == AppSettings::kSplashSeconds);
+    }
     sf.write(R"({"splash": "no"})");
     {
         AppSettings a;
         QString err;
         CHECK(!a.load(&err));
-        CHECK(err.contains("splash is not true or false"));
+        CHECK(err.contains("splash is not true, false or seconds"));
+    }
+    sf.write(R"({"splash": 90})");
+    {
+        AppSettings a;
+        QString err;
+        CHECK(!a.load(&err));
+        CHECK(err.contains("0 to 30"));
     }
 }

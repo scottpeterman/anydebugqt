@@ -2,10 +2,15 @@
 //
 // Two helpers taken from anyfileqt (same author, GPLv3):
 // naturalCompare() from core/src/naming.cpp and revealInFileManager() from
-// app/platform/platform.cpp.
+// app/platform/platform.cpp. NameFilter and the binary check are this
+// repo's, shared by the project tree and Find in Files.
 #pragma once
 
+#include <QByteArray>
+#include <QRegularExpression>
 #include <QString>
+#include <QStringList>
+#include <QVector>
 
 namespace fsutil {
 
@@ -18,5 +23,34 @@ int naturalCompare(const QString &a, const QString &b);
 // Shows path selected in Finder, Explorer, or the desktop's file manager.
 bool revealInFileManager(const QString &path);
 QString fileManagerName();  // "Finder", "Explorer", "Files"
+
+// How paths and names compare on this platform: case-insensitive on macOS
+// and Windows, sensitive elsewhere.
+constexpr Qt::CaseSensitivity kPathCase =
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    Qt::CaseInsensitive;
+#else
+    Qt::CaseSensitive;
+#endif
+
+// project.json's exclusion list: names compared exactly, anything with a
+// wildcard in it as a glob, matched against one file or folder name. Build it
+// on the thread that uses it; QRegularExpression is not to be shared.
+class NameFilter {
+public:
+    explicit NameFilter(const QStringList &patterns);
+    bool matches(const QString &name) const;
+    bool isEmpty() const { return exact_.isEmpty() && globs_.isEmpty(); }
+
+private:
+    QStringList exact_;
+    QVector<QRegularExpression> globs_;
+};
+
+// How much of a file the binary check reads.
+constexpr int kBinarySniffBytes = 8192;
+// A NUL in the first kBinarySniffBytes: what both PyCharm and VS Code use to
+// call a file binary. UTF-16 text fails it too, as it does there.
+bool looksBinary(const QByteArray &head);
 
 }  // namespace fsutil

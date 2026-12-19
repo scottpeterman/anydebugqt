@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 
 namespace {
@@ -205,6 +206,67 @@ bool AppSettings::load(QString *error) {
     terminal_ = terminal;
     toolsPython_ = tools;
     splashSeconds_ = seconds;
+    return true;
+}
+
+bool AppSettings::setSplash(bool on, QString *error) {
+    const QString shown = QDir::toNativeSeparators(path_);
+    QFile in(path_);
+    if (!in.exists()) {
+        // Nothing to keep: the defaults, then this value in them.
+        if (!load(error)) return false;
+    }
+    if (!in.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("cannot read %1: %2").arg(shown, in.errorString());
+        return false;
+    }
+    const QByteArray raw = in.readAll();
+    in.close();
+    const QByteArray value = on ? QByteArrayLiteral("true") : QByteArrayLiteral("false");
+
+    QByteArray out;
+    static const QRegularExpression key(
+        QStringLiteral(R"("splash"\s*:\s*(true|false|null|-?[0-9][0-9.eE+-]*))"));
+    const QString text = QString::fromUtf8(raw);
+    const QRegularExpressionMatch m = key.match(text);
+    if (m.hasMatch()) {
+        QString edited = text;
+        edited.replace(m.capturedStart(1), m.capturedLength(1), QString::fromLatin1(value));
+        out = edited.toUtf8();
+    } else {
+        // No key yet: first in the object, in the file's own indentation.
+        const qsizetype brace = raw.indexOf('{');
+        if (brace < 0) {
+            if (error) *error = QStringLiteral("%1 is not a JSON object").arg(shown);
+            return false;
+        }
+        qsizetype next = brace + 1;
+        while (next < raw.size() && QChar::isSpace(uchar(raw.at(next)))) ++next;
+        const bool empty = next < raw.size() && raw.at(next) == '}';
+        QByteArray indent = "    ";
+        const qsizetype nl = raw.indexOf('\n', brace);
+        if (!empty && nl >= 0 && nl < next) indent = raw.mid(nl + 1, next - nl - 1);
+        const QByteArray entry = "\n" + indent + "\"splash\": " + value + (empty ? "\n" : ",");
+        out = raw.left(brace + 1) + entry + (empty ? raw.mid(next) : raw.mid(nl >= 0 && nl < next ? nl : brace + 1));
+    }
+
+    // The edit has to leave a file that reads back with the new value, or
+    // nothing is written.
+    QJsonParseError pe{};
+    const QJsonDocument check =
+        QJsonDocument::fromJson(hasNonJsonEscape(out) ? literalBackslashes(out) : out, &pe);
+    if (pe.error != QJsonParseError::NoError || !check.isObject() ||
+        check.object().value("splash") != QJsonValue(on)) {
+        if (error) *error = QStringLiteral("%1 could not be updated; set \"splash\": %2 by hand")
+                                .arg(shown, QString::fromLatin1(value));
+        return false;
+    }
+    QSaveFile f(path_);
+    if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) {
+        if (error) *error = QStringLiteral("cannot write %1: %2").arg(shown, f.errorString());
+        return false;
+    }
+    splashSeconds_ = on ? kSplashSeconds : 0;
     return true;
 }
 

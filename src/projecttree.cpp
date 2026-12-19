@@ -77,34 +77,8 @@ void addPlaceholder(QTreeWidgetItem *item) {
     ph->setFlags(Qt::NoItemFlags);
 }
 
-// Built on the thread that uses it: names compared exactly, anything with a
-// wildcard in it as a glob. Never shared across threads.
-class Excluder {
-public:
-    explicit Excluder(const QStringList &patterns) {
-        for (const QString &p : patterns) {
-            if (p.contains(QLatin1Char('*')) || p.contains(QLatin1Char('?')) ||
-                p.contains(QLatin1Char('['))) {
-                QRegularExpression re(QRegularExpression::wildcardToRegularExpression(p));
-                if (kCase == Qt::CaseInsensitive)
-                    re.setPatternOptions(QRegularExpression::CaseInsensitiveOption);
-                globs_.append(re);
-            } else {
-                exact_.append(p);
-            }
-        }
-    }
-    bool matches(const QString &name) const {
-        if (exact_.contains(name, kCase)) return true;
-        for (const QRegularExpression &re : globs_)
-            if (re.match(name).hasMatch()) return true;
-        return false;
-    }
-
-private:
-    QStringList exact_;
-    QVector<QRegularExpression> globs_;
-};
+// The exclusion list's matching, shared with Find in Files.
+using Excluder = fsutil::NameFilter;
 
 QIcon pythonIcon() {
     // A small "py" badge, drawn rather than shipped: one less resource, and it

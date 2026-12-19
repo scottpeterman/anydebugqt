@@ -5,6 +5,8 @@
 // mainwindow_p.h for what they share.
 #include "mainwindow_p.h"
 
+#include "findinfiles.h"
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setObjectName("pybenchide");
     resize(1280, 820);
@@ -491,6 +493,7 @@ void MainWindow::applyFonts() {
         if (inst->repl) inst->repl->setFont(term);
     }
     for (TerminalTab *t : terminals()) t->setTerminalFont(term);
+    if (findFiles_) findFiles_->setResultFont(term);
 }
 
 // --- evaluate expression ---------------------------------------------------

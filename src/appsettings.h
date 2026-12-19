@@ -65,12 +65,18 @@ public:
     FontSpec terminalFontSpec() const { return terminal_; }
     // tools.python as written, with a leading ~/ expanded. Empty: unset.
     QString toolsPython() const { return toolsPython_; }
-    // "splash": the launch splash. true (the default) shows it for
-    // kSplashSeconds, false turns it off, and a number is how many seconds
-    // it stays up at the least.
+    // "splash": the launch splash. true (the default) shows it, false turns
+    // it off. It stays until OK now, not for a time; a number from before
+    // that (0 to 30 seconds) still reads, 0 as off and anything else as on.
     static constexpr double kSplashSeconds = 4.0;
     bool splash() const { return splashSeconds_ > 0; }
     double splashSeconds() const { return splashSeconds_; }
+    // Writes "splash": true or false into the file, changing only that
+    // value: the rest of the file, its order, spacing and anything a person
+    // wrote in it, stays as it was. Added at the top when the key is
+    // missing. False (with the reason) if the file does not parse or cannot
+    // be written; it is then left alone.
+    bool setSplash(bool on, QString *error = nullptr);
 
     // The spec applied to a base font: `base` with the family and size
     // replaced where the spec gives them.

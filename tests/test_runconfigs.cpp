@@ -362,7 +362,7 @@ TEST(the_toolbar_shows_icons_with_names_and_keys_in_tooltips) {
     if (!run.ok) return;
     auto *tb = run.w->findChild<QToolBar *>("debugToolbar");
     CHECK(tb->toolButtonStyle() == Qt::ToolButtonIconOnly);
-    for (const char *name : {"run", "start", "pause", "stop", "stepOver", "stepInto", "stepOut",
+    for (const char *name : {"run", "debug", "resume", "start", "pause", "stop", "stepOver", "stepInto", "stepOut",
                              "toggleBreakpoint", "runInTerminal"}) {
         QAction *a = run.action(name);
         CHECK(a && !a->icon().isNull());
@@ -370,7 +370,8 @@ TEST(the_toolbar_shows_icons_with_names_and_keys_in_tooltips) {
     }
     CHECK(run.action("stepInto")->toolTip().startsWith("Step Into ("));
     CHECK(run.action("start")->toolTip().startsWith("Debug ("));
-    CHECK(run.action("run")->toolTip().startsWith("Run ("));
+    CHECK(run.action("run")->toolTip().startsWith("Run '"));
+    CHECK(run.action("debug")->toolTip().startsWith("Debug '"));
     // Run's triangle and Debug's bug are different pictures.
     CHECK(run.action("run")->icon().pixmap(QSize(18, 18)).toImage() !=
           run.action("start")->icon().pixmap(QSize(18, 18)).toImage());

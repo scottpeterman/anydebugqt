@@ -315,9 +315,30 @@ void MainWindow::buildActions() {
 #else
     const QKeySequence runKey(Qt::CTRL | Qt::Key_F5);
 #endif
+    // Debug: PyCharm's keys, Shift+F9, or Ctrl+D on a Mac. Run and Debug
+    // always start what the toolbar's box shows, paused runs or not; Resume
+    // is its own item, as in PyCharm's Run menu.
+#ifdef Q_OS_MACOS
+    const QKeySequence debugKey(Qt::META | Qt::Key_D);
+    const QKeySequence resumeKey(Qt::CTRL | Qt::ALT | Qt::Key_R);  // Cmd+Option+R
+#else
+    const QKeySequence debugKey(Qt::SHIFT | Qt::Key_F9);
+    const QKeySequence resumeKey;  // F9 is Toggle Breakpoint here; F5 resumes
+#endif
     add(&runAct_, tr("&Run"), "run", runKey, [this] { launch(RunInstance::Mode::Run); });
-    add(&startAct_, tr("&Debug"), "start", QKeySequence(Qt::Key_F5),
-        [this] { startOrContinue(); });
+    add(&debugAct_, tr("&Debug"), "debug", debugKey, [this] { launch(RunInstance::Mode::Debug); });
+    add(&resumeAct_, tr("&Resume"), "resume", resumeKey, [this] {
+        if (DebugSession *d = pausedSession()) d->resume();
+    });
+    // F5 as in VS Code: resume the selected run if it is paused and is what
+    // the box shows, otherwise debug what the box shows. A key, not a menu
+    // item: the menu has Debug and Resume for the two things it does.
+    startAct_ = new QAction(tr("&Debug"), this);
+    startAct_->setObjectName("start");
+    startAct_->setShortcut(QKeySequence(Qt::Key_F5));
+    startAct_->setShortcutContext(Qt::ApplicationShortcut);
+    connect(startAct_, &QAction::triggered, this, [this] { startOrContinue(); });
+    addAction(startAct_);
     add(&pauseAct_, tr("&Pause"), "pause", QKeySequence(Qt::Key_F6),
         [this] { if (DebugSession *d = session()) d->pause(); });
     add(&stopAct_, tr("S&top"), "stop", QKeySequence(Qt::SHIFT | Qt::Key_F5),
@@ -525,7 +546,7 @@ void MainWindow::buildActions() {
         }
         selectRunConfig(d == kCurrentFileItem ? QString() : d);
     });
-    for (QAction *a : {runAct_, startAct_, pauseAct_, stopAct_}) tb->addAction(a);
+    for (QAction *a : {runAct_, debugAct_, resumeAct_, pauseAct_, stopAct_}) tb->addAction(a);
     if (auto *b = qobject_cast<QToolButton *>(tb->widgetForAction(stopAct_))) {
         b->setMenu(stopMenu_);
         b->setPopupMode(QToolButton::MenuButtonPopup);
@@ -546,6 +567,8 @@ void MainWindow::applyToolIcons() {
         QAction *a;
         Kind k;
     } icons[] = {{runAct_, Kind::Start},
+                 {debugAct_, Kind::Debug},
+                 {resumeAct_, Kind::Continue},
                  {startAct_, continues ? Kind::Continue : Kind::Debug},
                  {pauseAct_, Kind::Pause},
                  {stopAct_, Kind::Stop},
@@ -564,7 +587,11 @@ void MainWindow::applyToolIcons() {
         if (t.endsWith(QLatin1String("..."))) t.chop(3);
         const QString key = i.a->shortcut().toString(QKeySequence::NativeText);
         if (i.a == runInTermAct_) continue;  // keeps its own, longer tooltip
-        i.a->setToolTip(key.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, key));
+        // Resume has no key of its own off the Mac; F5 does it there.
+        const QString shown = key.isEmpty() && i.a == resumeAct_
+                                  ? startAct_->shortcut().toString(QKeySequence::NativeText)
+                                  : key;
+        i.a->setToolTip(shown.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, shown));
     }
 }
 
@@ -1357,6 +1384,15 @@ bool MainWindow::resolveTarget(Target *t) {
     return true;
 }
 
+QString MainWindow::targetTitle() const {
+    if (project_) {
+        const int i = project_->runIndex(project_->currentRun);
+        if (i >= 0) return project_->runConfigs[i].name;
+    }
+    EditorWidget *ed = currentEditor();
+    return ed ? QFileInfo(pathOf(ed)).fileName() : QString();
+}
+
 bool MainWindow::startContinues() const {
     // Continue only the run the toolbar's box is showing. With another
     // configuration chosen there, the button debugs that one, so a second
@@ -1817,10 +1853,19 @@ void MainWindow::updateActions() {
         currentEditor() || (project_ && project_->runIndex(project_->currentRun) >= 0);
     startAct_->setEnabled(haveTarget || continues);
     runAct_->setEnabled(haveTarget);
+    debugAct_->setEnabled(haveTarget);
+    resumeAct_->setEnabled(paused);
+    // Run 'name' and Debug 'name', as PyCharm's menu says what they start.
+    const QString title = targetTitle();
+    const QString runText = title.isEmpty() ? tr("&Run") : tr("&Run '%1'").arg(title);
+    const QString debugText = title.isEmpty() ? tr("&Debug") : tr("&Debug '%1'").arg(title);
     const QString startText = continues ? tr("&Continue") : tr("&Debug");
-    if (startAct_->text() != startText) {
+    if (startAct_->text() != startText || runAct_->text() != runText ||
+        debugAct_->text() != debugText) {
         startAct_->setText(startText);
-        applyToolIcons();  // the bug becomes Resume's triangle, and the tooltip follows
+        runAct_->setText(runText);
+        debugAct_->setText(debugText);
+        applyToolIcons();  // F5's icon and every tooltip follow
     }
     stopAct_->setEnabled((cur && cur->isActive()) || activeRunCount() == 1);
     stopAllAct_->setEnabled(any);

@@ -163,6 +163,9 @@ public:
     void startOrContinue();
     // What F5 does now: true for Continue, false for Debug.
     bool startContinues() const;
+    // What Run and Debug would start, for their labels: the selected
+    // configuration's name, or the file in front. Empty with nothing to run.
+    QString targetTitle() const;
     // Debug or Run the selected run configuration. If it is already running,
     // asks whether to stop and rerun it (see setRerunConfirmation()).
     void launch(RunInstance::Mode mode);
@@ -460,8 +463,10 @@ private:
     QAction *openFolderAct_ = nullptr;
     QAction *closeProjectAct_ = nullptr;
     QAction *saveAct_ = nullptr;
-    QAction *startAct_ = nullptr;  // Debug, or Continue while paused
+    QAction *startAct_ = nullptr;  // F5: Resume if paused, else Debug; no menu item
     QAction *runAct_ = nullptr;
+    QAction *debugAct_ = nullptr;
+    QAction *resumeAct_ = nullptr;
     QAction *stopAct_ = nullptr;
     QAction *stopAllAct_ = nullptr;
     QMenu *stopMenu_ = nullptr;

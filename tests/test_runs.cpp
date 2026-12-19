@@ -257,6 +257,78 @@ TEST(the_debug_panes_follow_the_selected_run) {
     CHECK(win.arrowAt(win.proj.client, 2));
 }
 
+TEST(debug_starts_what_the_box_shows_while_another_run_is_paused) {
+    Window win;
+    CHECK(win.ok);
+    if (!win.ok) return;
+    MainWindow *w = win.w;
+    EditorWidget *ed = w->openPath(win.proj.client);
+    if (!ed) { CHECK(false); return; }
+    ed->addLineMarker(1, LM::Breakpoint);
+    w->debugFile(win.proj.client);
+    RunInstance *client = win.run("client");
+    CHECK(waitFor([&] { return Window::paused(client); }, 30000));
+    // The menu says what each item starts, and Resume is there for the
+    // paused one.
+    CHECK_EQ(win.action("debug")->text(), QStringLiteral("&Debug 'client'"));
+    CHECK_EQ(win.action("run")->text(), QStringLiteral("&Run 'client'"));
+    CHECK(win.action("resume")->isEnabled());
+
+    // Another configuration in the box: Debug starts it, the paused one
+    // stays paused.
+    const int i = w->project()->ensureRunConfig(win.proj.server, QString());
+    w->selectRunConfig(w->project()->runConfigs[i].name);
+    CHECK_EQ(win.action("debug")->text(), QStringLiteral("&Debug 'server'"));
+    win.action("debug")->trigger();
+    RunInstance *server = win.run("server");
+    CHECK(server != nullptr);
+    CHECK(waitFor([&] { return win.out("server").contains("serving"); }, 30000));
+    CHECK(Window::paused(client));
+    CHECK_EQ(w->activeRunCount(), 2);
+
+    // Back on the client's tab: Resume continues it.
+    w->selectRun(client);
+    CHECK(win.action("resume")->isEnabled());
+    win.action("resume")->trigger();
+    CHECK(waitFor([&] { return !client->isActive(); }, 20000));
+    CHECK(win.out("client").contains("client 2"));
+    CHECK(server->isActive());
+}
+
+TEST(without_a_project_debug_starts_the_file_in_front_while_another_is_paused) {
+    QTemporaryDir dir;
+    const QString a = QDir(dir.path()).canonicalPath() + "/a.py";
+    const QString b = QDir(dir.path()).canonicalPath() + "/b.py";
+    put(a, "x = 1\ny = 2\n");
+    put(b, "import time\nprint('b up', flush=True)\ntime.sleep(30)\n");
+    SettingsFile settings;
+    settings.write(toolsJson(testPython()));
+    auto *w = new MainWindow();
+    w->show();
+    w->pythonField()->setText(testPython());
+    EditorWidget *ea = w->openPath(a);
+    if (!ea) { CHECK(false); delete w; return; }
+    ea->addLineMarker(1, LM::Breakpoint);
+    w->findChild<QAction *>("debug")->trigger();
+    CHECK(waitFor([&] { return w->pausedSession() != nullptr; }, 30000));
+    RunInstance *ra = w->runFor(a);
+
+    // b.py in front: Debug says b.py, and starts it.
+    w->openPath(b);
+    QAction *debug = w->findChild<QAction *>("debug");
+    CHECK_EQ(debug->text(), QStringLiteral("&Debug 'b.py'"));
+    debug->trigger();
+    RunInstance *rb = w->runFor(b);
+    CHECK(rb != nullptr && rb != ra);
+    CHECK(waitFor([&] {
+        return rb && rb->console && rb->console->toPlainText().contains("b up");
+    }, 30000));
+    CHECK(ra && ra->state() == DebugSession::State::Stopped);
+    w->stopAll();
+    waitFor([&] { return !w->isRunning(); }, 15000);
+    delete w;
+}
+
 TEST(a_breakpoint_set_while_running_reaches_every_debug_run) {
     Window win;
     CHECK(win.ok);

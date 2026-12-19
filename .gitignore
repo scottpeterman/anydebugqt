@@ -228,7 +228,7 @@ build-mac/
 
 # examples/: per-machine venvs and project state
 examples/*/venv/
-examples/*/.anydebugqt/
+examples/*/.pybenchide/
 
 # Packaging build directory (scripts/bundle-windows.bat)
 build-win/

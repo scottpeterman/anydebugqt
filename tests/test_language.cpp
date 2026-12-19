@@ -194,10 +194,10 @@ TEST(a_python_without_jedi_language_server_is_reported) {
     delete w;
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-problems.png (a syntax error: the
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-problems.png (a syntax error: the
 // row band and the Problems tab) and /tmp/shot-references.png.
 TEST(language_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     LspProject p;
     if (!p.ok) { CHECK(false); return; }

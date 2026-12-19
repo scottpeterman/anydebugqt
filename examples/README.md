@@ -4,10 +4,10 @@ Scripts for trying the debugger by hand, on any machine, from the repo.
 
 ```bash
 ./examples/test_scripts/setup.sh
-anydebugqt examples/test_scripts
+pybenchide examples/test_scripts
 ```
 
-`setup.sh` makes `examples/test_scripts/venv` from `requirements.txt` (netmiko, paramiko 4.0.0, PySide6). The app finds `venv/` in the project root by itself and runs the scripts with it. debugpy and jedi-language-server are not in that venv: they come from the tools interpreter (see below). The venv and the project's `.anydebugqt/` are not committed.
+`setup.sh` makes `examples/test_scripts/venv` from `requirements.txt` (netmiko, paramiko 4.0.0, PySide6). The app finds `venv/` in the project root by itself and runs the scripts with it. debugpy and jedi-language-server are not in that venv: they come from the tools interpreter (see below). The venv and the project's `.pybenchide/` are not committed.
 
 | Script | What it exercises |
 |---|---|
@@ -20,12 +20,12 @@ anydebugqt examples/test_scripts
 `settings.json` here is the one used on the development machines. To use it:
 
 ```bash
-mkdir -p ~/.anydebug && cp examples/settings.json ~/.anydebug/settings.json
+mkdir -p ~/.pybenchide && cp examples/settings.json ~/.pybenchide/settings.json
 ```
 
-It sets the three fonts to 14 pt and `tools.python` to `~/.anydebug/tools/bin/python`, the venv that `scripts/bundle-linux.sh --install --tools` makes. On a Mac, make the same venv by hand:
+It sets the three fonts to 14 pt and `tools.python` to `~/.pybenchide/tools/bin/python`, the venv that `scripts/bundle-linux.sh --install --tools` makes. On a Mac, make the same venv by hand:
 
 ```bash
-python3 -m venv ~/.anydebug/tools
-~/.anydebug/tools/bin/pip install debugpy jedi-language-server
+python3 -m venv ~/.pybenchide/tools
+~/.pybenchide/tools/bin/pip install debugpy jedi-language-server
 ```

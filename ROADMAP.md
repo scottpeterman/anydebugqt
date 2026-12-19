@@ -1,6 +1,6 @@
 # Roadmap
 
-PyCharm's debugger is the reference for how anydebugqt should feel. With anytermqt's terminal (Phase 2) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
+PyCharm's debugger is the reference for how pybenchide should feel. With anytermqt's terminal (Phase 2) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
 
 Status as of 0.4.0: Phases 1 (projects and recents), 2 (the bottom panel and terminals), the parts of 3 in use (Evaluate Expression, View Value, hover values), 4's first stages (the language server: definition, references, diagnostics, completion, hover) and 6a (Run and Debug, several at once) are done, with most of 10 (the file watcher, the Edit menu, Find / Replace, the editor context menu). Builds and packages for Linux, macOS and Windows come from CI. In daily use on the work Mac against live devices through netmiko, and tried on Linux and Windows.
 
@@ -13,7 +13,7 @@ Make testing easier first: open a folder as a project, and get straight back to 
 | Feature | Model | Notes |
 |---|---|---|
 | Open Folder as a project | File → Open Folder... (PyCharm: Open) | The project is the folder. Its root is the tree's root and the working directory for runs. Loose tabs open at the time stay open and join the project's workspace. |
-| `.anydebugqt/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.anydebugqt/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
+| `.pybenchide/` in the project | `.idea/`, `.vscode/` | Created on first open. `project.json` holds shareable settings: interpreter, script arguments and the tree's exclusions, and run configurations. `workspace.json` holds per-user state: open tabs and caret positions, the current tab, watches, expanded tree folders. A `.pybenchide/.gitignore` listing `workspace.json` is written alongside, so committing the folder shares only the settings. A file that doesn't parse is reported and never overwritten. |
 | Watches per project | Both IDEs | In `workspace.json` while a project is open; the app-wide QSettings list applies with no project. |
 | Breakpoints | n/a | Not saved, by choice: they last as long as their tab. |
 | Interpreter and args from the project | Project interpreter (PyCharm), selected interpreter (VS Code) | The toolbar's Python and Args boxes are the project's `interpreter` and `args`, saved as soon as an edit is finished. With the box empty, a `.venv/` or `venv/` in the root is the default, shown as the placeholder. A relative path is resolved against the root. Pulled forward from Phase 7. |
@@ -34,13 +34,13 @@ Kept as is, because these are the hard parts:
 Changed:
 - Files as well as folders, folders first. The `.py` files get a distinct icon.
 - One root, the project folder. Quick access and This PC are dropped, along with volume watching.
-- An exclusion list, editable in `project.json`: `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.anydebugqt`, `*.pyc`, `.DS_Store`, `.idea`, `.vscode`, `.mypy_cache`, `.pytest_cache`. A folder holding only excluded entries has no arrow.
+- An exclusion list, editable in `project.json`: `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.pybenchide`, `*.pyc`, `.DS_Store`, `.idea`, `.vscode`, `.mypy_cache`, `.pytest_cache`. A folder holding only excluded entries has no arrow.
 - Hidden files are shown (a project's `.env` and `.gitignore` are worth seeing); the exclusion list does the hiding, so anyfileqt's hidden-file toggle is dropped.
 - Double-click opens the file. The context menu offers: Debug 'x.py', Open, New File, New Folder, Rename, Delete (to the trash, `QFile::moveToTrash`), Copy Path, Reveal in Finder / Explorer. Renaming or deleting a file or folder with open tabs moves or closes those tabs.
 - Drag and drop file operations are dropped.
 - Takes along two anyfileqt helpers, in `src/fsutil.*`: natural sort and Reveal in Finder / Explorer.
 
-Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes without collapsing, a stalled look-ahead, an unreadable folder) are ported. New cases cover exclusions, file rows, file operations, restoring expanded folders, `.anydebugqt/` round trips, broken settings files, venv detection, the recent lists, and the window restoring a project, following renames and deletes, and debugging from the tree with the root as working directory.
+Tests: anyfileqt's `navtree_*` cases (reveal, natural sort, following changes without collapsing, a stalled look-ahead, an unreadable folder) are ported. New cases cover exclusions, file rows, file operations, restoring expanded folders, `.pybenchide/` round trips, broken settings files, venv detection, the recent lists, and the window restoring a project, following renames and deletes, and debugging from the tree with the root as working directory.
 
 ### Also in Phase 1: light and dark
 
@@ -72,7 +72,7 @@ Tests: the panel's tabs (Console can't be closed, the log tab follows the option
 
 ### Also in Phase 2: settings.json
 
-`~/.anydebug/settings.json` holds app-wide settings a person edits; machine-local state (window layout, recents) stays in QSettings. To start, three fonts: `ui` (the app's widgets), `editor`, and `terminal` (terminals, Console, Debugger Log, REPL line), each a `family` and a `size` in points, empty or 0 for the system's. Written with the defaults on first launch, opened in a tab by View → Open Settings File, watched and applied on save. A file that doesn't parse is reported and never overwritten. A settings dialog comes later; it will write this file rather than replace it.
+`~/.pybenchide/settings.json` holds app-wide settings a person edits; machine-local state (window layout, recents) stays in QSettings. To start, three fonts: `ui` (the app's widgets), `editor`, and `terminal` (terminals, Console, Debugger Log, REPL line), each a `family` and a `size` in points, empty or 0 for the system's. Written with the defaults on first launch, opened in a tab by View → Open Settings File, watched and applied on save. A file that doesn't parse is reported and never overwritten. A settings dialog comes later; it will write this file rather than replace it.
 
 ## Phase 3: Evaluate and variables
 
@@ -146,7 +146,7 @@ Pulled ahead of Phase 10: everything after it assumes more than one thing can ru
 | Breakpoints | Shared by every session | They stay the editors'. A change goes to every live debug session; a new one gets the current set at its start. `Break on Raised Exceptions` goes to every live session too. |
 | Rerun | "Process is running. Stop and rerun?" | One instance per configuration, PyCharm's default. Starting one that is running asks; Yes stops it and starts it again in the same tab, as Run or Debug. |
 | Stop | Stop, Stop All | Stop stops the selected run (or the only one running); its drop-down lists every run by name, and Debug → Stop All ends them all. Closing a run's tab stops that run. |
-| Messages | Event Log | The old Console tab is now Messages: anydebugqt's own notes. A program's output never goes there. |
+| Messages | Event Log | The old Console tab is now Messages: pybenchide's own notes. A program's output never goes there. |
 
 Not done: "Allow multiple instances" of one configuration (two copies of the same configuration at once), and a Debug tool window with per-session sub-tabs. Two configurations of one script cover the first.
 
@@ -199,7 +199,7 @@ Takes over Phase 7's interpreter picker. debugpy and jedi-language-server stay i
 
 | Feature | PyCharm / VS Code | Notes |
 |---|---|---|
-| File → New Project | New Project dialog: location, interpreter, new or existing environment | Location and name; base interpreter from the picker below; "create a venv in the project" (default, `venv/`) or "use this interpreter as is"; install from `requirements.txt` if the folder has one; optional `git init` with a Python `.gitignore` (venv, `__pycache__`, `.anydebugqt/workspace.json`); optional `main.py`, made the first run configuration. Then opens it as the project. |
+| File → New Project | New Project dialog: location, interpreter, new or existing environment | Location and name; base interpreter from the picker below; "create a venv in the project" (default, `venv/`) or "use this interpreter as is"; install from `requirements.txt` if the folder has one; optional `git init` with a Python `.gitignore` (venv, `__pycache__`, `.pybenchide/workspace.json`); optional `main.py`, made the first run configuration. Then opens it as the project. |
 | Interpreter picker | Add Interpreter: lists system, pyenv, Homebrew, conda interpreters | Finds candidates on `PATH`, in `~/.pyenv/versions`, `/opt/homebrew/bin`, `/usr/local/bin`, `/Library/Frameworks/Python.framework`, uv's managed Pythons (`~/.local/share/uv/python`), and venvs in and beside the project. Shows each one's version (`-c "import sys; print(sys.version)"`, run off the GUI thread). Replaces typing a path into the Python box, which stays for anything not found. |
 | Create venv for an open folder | PyCharm offers it when a folder has `requirements.txt` and no interpreter | When a project opens with `requirements.txt` or `pyproject.toml` and no venv, a bar offers Create venv. Same code as New Project. |
 | Package output | Shown in a run window | `python -m venv` and `pip install` run in a terminal tab (Phase 2), so progress and errors are where you can read and answer them. uv instead of pip when it is on `PATH`, as an option. |
@@ -209,7 +209,7 @@ Takes over Phase 7's interpreter picker. debugpy and jedi-language-server stay i
 
 | Feature | Notes |
 |---|---|
-| Settings dialog | A modal, PyCharm's Settings (Cmd+, on a Mac, Ctrl+Alt+S elsewhere), over `~/.anydebug/settings.json`: the three fonts, the tools interpreter (with the picker from Phase 11), appearance, and Phase 13's file types and external openers. A tree of pages on the left, OK / Cancel / Apply. The file stays the source of truth; the dialog writes it and the watcher applies it. View → Open Settings File stays for anything the dialog doesn't cover. |
+| Settings dialog | A modal, PyCharm's Settings (Cmd+, on a Mac, Ctrl+Alt+S elsewhere), over `~/.pybenchide/settings.json`: the three fonts, the tools interpreter (with the picker from Phase 11), appearance, and Phase 13's file types and external openers. A tree of pages on the left, OK / Cancel / Apply. The file stays the source of truth; the dialog writes it and the watcher applies it. View → Open Settings File stays for anything the dialog doesn't cover. |
 | Font zoom | Cmd+= / Cmd+- / Cmd+0 for the editor, as anyeditqt has. Saved to `fonts.editor.size`. |
 | Word wrap, whitespace, rulers | View menu toggles; a ruler at 79/88/100 from settings. anyeditqt has wrap. |
 | Git in the gutter | Later: lines changed since HEAD marked in the lane, the branch in the status bar. `git diff --no-color -U0` per file on save. |

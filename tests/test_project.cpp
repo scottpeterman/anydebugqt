@@ -1,6 +1,6 @@
 // tests/test_project.cpp
 //
-// Projects: the .anydebugqt/ folder and what it keeps, the project tree
+// Projects: the .pybenchide/ folder and what it keeps, the project tree
 // (ported from anyfileqt's navtree cases, plus files and exclusions), the
 // recent lists, and the window opening, restoring and debugging in a project.
 #include <QAction>
@@ -74,7 +74,7 @@ TEST(natural_compare_orders_numbers_by_value) {
     CHECK_EQ(fsutil::naturalCompare("same", "same"), 0);
 }
 
-// --- .anydebugqt/ -------------------------------------------------------------
+// --- .pybenchide/ -------------------------------------------------------------
 
 TEST(project_first_open_creates_its_settings_folder) {
     QTemporaryDir t;
@@ -83,10 +83,10 @@ TEST(project_first_open_creates_its_settings_folder) {
     QString err;
     CHECK(p.open(r, &err));
     CHECK_EQ(p.root(), r);
-    CHECK(QFileInfo(r + "/.anydebugqt/project.json").isFile());
-    CHECK(QFileInfo(r + "/.anydebugqt/workspace.json").isFile());
-    CHECK(slurp(r + "/.anydebugqt/.gitignore").contains("workspace.json"));
-    const QJsonObject o = QJsonDocument::fromJson(slurp(r + "/.anydebugqt/project.json")).object();
+    CHECK(QFileInfo(r + "/.pybenchide/project.json").isFile());
+    CHECK(QFileInfo(r + "/.pybenchide/workspace.json").isFile());
+    CHECK(slurp(r + "/.pybenchide/.gitignore").contains("workspace.json"));
+    const QJsonObject o = QJsonDocument::fromJson(slurp(r + "/.pybenchide/project.json")).object();
     CHECK(o.contains("interpreter"));
     CHECK(o.value("exclude").toArray().contains(QJsonValue(".git")));
     CHECK(p.warnings().isEmpty());
@@ -108,7 +108,7 @@ TEST(project_round_trips_its_settings_with_relative_paths) {
         p.expanded = {r + "/pkg"};
         CHECK(p.save());
     }
-    const QByteArray ws = slurp(r + "/.anydebugqt/workspace.json");
+    const QByteArray ws = slurp(r + "/.pybenchide/workspace.json");
     CHECK(ws.contains("\"pkg/a.py\""));       // inside: relative
     CHECK(ws.contains(rootOf(outside).toUtf8()));  // outside: absolute
     CHECK(!ws.contains("breakpoint"));
@@ -130,15 +130,15 @@ TEST(project_round_trips_its_settings_with_relative_paths) {
 TEST(project_leaves_a_broken_settings_file_alone) {
     QTemporaryDir t;
     const QString r = rootOf(t);
-    put(r + "/.anydebugqt/project.json", "{ \"interpreter\": \"python3\", }");
+    put(r + "/.pybenchide/project.json", "{ \"interpreter\": \"python3\", }");
     Project p;
     CHECK(p.open(r));
     CHECK_EQ(p.warnings().size(), 1);
     p.args = "changed";
     p.save();
-    CHECK_EQ(QString::fromUtf8(slurp(r + "/.anydebugqt/project.json")),
+    CHECK_EQ(QString::fromUtf8(slurp(r + "/.pybenchide/project.json")),
              QString("{ \"interpreter\": \"python3\", }"));
-    CHECK(QFileInfo(r + "/.anydebugqt/workspace.json").isFile());  // the other still works
+    CHECK(QFileInfo(r + "/.pybenchide/workspace.json").isFile());  // the other still works
 }
 
 TEST(project_finds_a_venv_in_its_root) {
@@ -397,7 +397,7 @@ TEST(window_restores_tabs_carets_watches_and_settings_but_not_breakpoints) {
         CHECK_EQ(w.findChild<QTabWidget *>()->count(), 0);
         CHECK(w.watchExpressions().isEmpty() || !w.watchExpressions().contains("items"));
     }
-    const QJsonObject pj = QJsonDocument::fromJson(slurp(r + "/.anydebugqt/project.json")).object();
+    const QJsonObject pj = QJsonDocument::fromJson(slurp(r + "/.pybenchide/project.json")).object();
     CHECK_EQ(pj.value("interpreter").toString(), testPython());
     CHECK_EQ(pj.value("args").toString(), QString("--flag"));
 
@@ -482,7 +482,7 @@ TEST(window_reopens_the_last_project) {
 }
 
 TEST(window_project_screenshot_when_asked) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     QTemporaryDir t;
     const QString r = rootOf(t) + "/netprobe";
@@ -626,10 +626,10 @@ TEST(window_closes_cleanly_with_the_cursor_in_args) {
     CHECK(true);
 }
 
-// ANYDEBUG_SHOT=/path/prefix writes <prefix>-light.png and <prefix>-dark.png:
+// PYBENCHIDE_SHOT=/path/prefix writes <prefix>-light.png and <prefix>-dark.png:
 // a project paused at a breakpoint, for the README.
 TEST(window_readme_screenshots_when_asked) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     QTemporaryDir t;
     const QString r = rootOf(t) + "/netdemo";

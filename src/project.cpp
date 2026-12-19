@@ -70,7 +70,7 @@ bool isExecutableFile(const QString &p) {
 }  // namespace
 
 QStringList Project::defaultExcludes() {
-    return {".git", "__pycache__", ".venv", "venv", "node_modules", ".anydebugqt",
+    return {".git", "__pycache__", ".venv", "venv", "node_modules", ".pybenchide",
             "*.pyc", ".DS_Store", ".idea", ".vscode", ".mypy_cache", ".pytest_cache"};
 }
 

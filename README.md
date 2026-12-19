@@ -1,52 +1,52 @@
-# anydebugqt
+# pybenchide
 
 A Python debugger and small IDE in a native C++/Qt window: Run and Debug side by side, breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
 
 [debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
 
-![anydebugqt in dark mode, paused at a breakpoint inside summarise(), with a project open](screenshots/anydebugqt-dark.png)
+![pybenchide in dark mode, paused at a breakpoint inside summarise(), with a project open](screenshots/pybenchide-dark.png)
 
-![The same session in light mode](screenshots/anydebugqt-light.png)
+![The same session in light mode](screenshots/pybenchide-light.png)
 
 Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, the call stack, and the run's own tab in the bottom panel. The toolbar holds the interpreter, the arguments, the run configuration, then Run, Debug, Resume, Pause, Stop and the step buttons. View → Appearance switches between dark and light.
 
-Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built, tested and packaged on Linux, macOS and Windows by CI; each [release](https://github.com/scottpeterman/anydebugqt/releases) has a tarball for Linux and zips for macOS and Windows. Python, debugpy and jedi-language-server are not in the packages (see Requirements).
+Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built, tested and packaged on Linux, macOS and Windows by CI; each [release](https://github.com/scottpeterman/pybenchide/releases) has a tarball for Linux and zips for macOS and Windows. Python, debugpy and jedi-language-server are not in the packages (see Requirements).
 
 ## A tour
 
 **Run and Debug, side by side.** Run starts a script with no debugger in it; Debug starts it under debugpy. Each configuration gets its own tab in the bottom panel, and any number run at once: here `poller.py` keeps running under Run while `inventory` is paused under Debug. The panes follow whichever run's tab is in front; the status bar counts the others.
 
-![poller running under Run while inventory is paused under Debug](screenshots/anydebugqt-runs.png)
+![poller running under Run while inventory is paused under Debug](screenshots/pybenchide-runs.png)
 
 **Right-click in the editor.** Run and Debug the file, the clipboard, Toggle Comment, Go to Definition and Find References, then the line's breakpoint, and Evaluate and Add to Watches on the name you clicked.
 
-![The editor's right-click menu on report while paused](screenshots/anydebugqt-editor-menu.png)
+![The editor's right-click menu on report while paused](screenshots/pybenchide-editor-menu.png)
 
 **Run configurations.** The box beside Run and Debug says what they start, whichever tab is in front: the script, its parameters, working directory and interpreter, edited in Run/Debug Configurations and kept in the project.
 
-![Run/Debug Configurations with two configurations](screenshots/anydebugqt-runconfigs.png)
+![Run/Debug Configurations with two configurations](screenshots/pybenchide-runconfigs.png)
 
 **Evaluate Expression and View Value.** Option+F8 evaluates in the paused frame and the result expands like Variables; right-click an item to re-centre on it. View Value shows a whole value, pretty-printed and wrapped, where Variables cuts it short.
 
-![The Evaluate Expression dialog on the report dict, and View Value on INTERFACES](screenshots/anydebugqt-evaluate.png)
+![The Evaluate Expression dialog on the report dict, and View Value on INTERFACES](screenshots/pybenchide-evaluate.png)
 
 **Hover.** While paused, hovering a name shows its live value. Otherwise it shows the signature and first paragraph of its documentation; F1 opens all of it.
 
-![Hovering report while paused shows its value](screenshots/anydebugqt-hover-value.png)
+![Hovering report while paused shows its value](screenshots/pybenchide-hover-value.png)
 
-![Hovering append shows its signature and documentation](screenshots/anydebugqt-hover.png)
+![Hovering append shows its signature and documentation](screenshots/pybenchide-hover.png)
 
 **Completion.** After `.`, after two letters of a name, or on Ctrl+Space, from the project's own interpreter: a netmiko `conn.` lists netmiko's methods.
 
-![Completion after report. listing dict methods](screenshots/anydebugqt-completion.png)
+![Completion after report. listing dict methods](screenshots/pybenchide-completion.png)
 
 **Find References and the bottom panel.** Every use of a name, by file, in a References tab next to Messages, Problems, the run tabs and terminal tabs.
 
-![Find References on classify](screenshots/anydebugqt-references.png)
+![Find References on classify](screenshots/pybenchide-references.png)
 
 **Terminals.** Local shells in the bottom panel, opened in the project root with its venv activated. Run in Terminal runs the script in one, so `input()` and `getpass` work.
 
-![A terminal tab in the project root](screenshots/anydebugqt-terminal.png)
+![A terminal tab in the project root](screenshots/pybenchide-terminal.png)
 
 ## What it does
 
@@ -66,7 +66,7 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 - **Hover values:** while paused, hovering a name shows its value.
 - **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
 - **Run in Terminal:** Debug → Run in Terminal (also on the toolbar) runs or debugs the script in its own terminal tab, beside its run tab, so `input()`, `getpass` and curses work. The tab is named after the script and reused by that configuration's next run. With it off, the script's output comes to its run tab and its stdin is closed.
-- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP (and language server) message in a Debugger Log tab. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
+- **When a run will not start:** Debug → Log Debugger Traffic shows every DAP (and language server) message in a Debugger Log tab. It also has debugpy write its own logs, to `~/Library/Application Support/pybenchide/debugpy-logs` on a Mac and `~/.local/share/pybenchide/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
 
 ### Code intelligence
 
@@ -82,15 +82,15 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 
 ### Workspace
 
-- **Projects:** File → Open Folder makes a folder the project, as in VS Code and PyCharm. The Project tree on the left shows its files, folders first, and follows the active tab. Double-click opens a file. Right-click offers Debug 'x.py', New File, New Folder, Rename, Delete (to the trash), Copy Path and Reveal in Finder / Explorer. Runs use the project root as their working directory. Settings live in `.anydebugqt/` in the project (see below).
+- **Projects:** File → Open Folder makes a folder the project, as in VS Code and PyCharm. The Project tree on the left shows its files, folders first, and follows the active tab. Double-click opens a file. Right-click offers Debug 'x.py', New File, New Folder, Rename, Delete (to the trash), Copy Path and Reveal in Finder / Explorer. Runs use the project root as their working directory. Settings live in `.pybenchide/` in the project (see below).
 - **Edit menu:** Undo, Redo, Cut, Copy, Paste and Select All (on whatever line edit has the focus, otherwise the editor), Indent and Unindent, **Toggle Comment** (Cmd+/ on a Mac, Ctrl+/ elsewhere), **Duplicate Line or Selection** (Cmd+D / Ctrl+D) and **Go to Line** (Cmd+L on a Mac, Ctrl+G elsewhere; `42` or `42:7`, and Navigate → Back returns). Toggle Comment uses the file type's marker: `#` for Python, shell and YAML, `!` for Cisco configs, `//`, `--` and so on; it comments a block at its smallest indent and uncomments it when every line is already commented. Each command is one undo step.
 - **Right-click in the editor:** Run and Debug the file (Python files; the same as the tree's: its configuration, added if needed, becomes the selected one), Cut, Copy, Paste, Select All, Toggle Comment, Go to Definition and Find References, then Add or Remove Breakpoint on that line, Evaluate and Add to Watches. Evaluate and Add to Watches name what they will use, the selection or the dotted name you clicked (`conn.host`); Evaluate needs a paused run, and a watch can be added any time. A right-click outside the selection moves the caret there first, as in PyCharm and VS Code. Entries that do not apply are greyed, and a read-only library tab refuses the edits and the runs. Right-click in the breakpoint lane for that line's breakpoint alone.
 - **Find and Replace:** Edit → Find (Cmd+F on a Mac, Ctrl+F elsewhere) and Replace (Cmd+R / Ctrl+R) open a bar under the editor, filled from the selected text. Every match is highlighted, with a count such as "3 of 17", and Match Case, Whole Word and regular expressions are toggles on the bar. Enter, the arrows, F3 and Shift+F3 (Cmd+G and Cmd+Shift+G on a Mac) step through them; Replace and All replace, each as one undo step, and on a very large file Replace All runs with a progress bar and Cancel. Esc closes the bar. The replacement is literal text: `$1` is not a capture group. The bar is anyeditqt's.
 - **Files changed on disk:** after a `git pull`, a checkout, or an edit in another editor, an open tab with no unsaved changes reloads by itself and keeps its caret and breakpoints by line (a breakpoint past the new end of the file is dropped). A tab with unsaved changes is left as it is, under a yellow bar with **Reload** and **Keep Mine**; until one is chosen, Save asks before overwriting the newer file. A deleted file's tab is marked "(deleted)" and keeps its text, with **Close** and **Keep** on the bar; Save writes the file again, and if the file comes back (switching to a branch that has it), the tab reloads. Files are compared by content, so a save of your own or a checkout that rewrote the same bytes is not reported. Everything is checked again when the app comes back to the front.
-- **Bottom panel:** tabs along the bottom of the window. **Messages** has what anydebugqt itself has to say (settings, the language server, a file it could not open). Each **run tab** has one configuration's stdout and stderr (stderr in red) and, for a debug run, a REPL line that evaluates in the selected frame while paused; its icon says whether it is running, paused or done. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
+- **Bottom panel:** tabs along the bottom of the window. **Messages** has what pybenchide itself has to say (settings, the language server, a file it could not open). Each **run tab** has one configuration's stdout and stderr (stderr in red) and, for a debug run, a REPL line that evaluates in the selected frame while paused; its icon says whether it is running, paused or done. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
 - **Light and dark:** View → Appearance → System, Light or Dark, saved between runs. System keeps the native style and follows the desktop as it changes; Light and Dark switch to Qt's Fusion style so the whole window honours the choice. The editor and the terminals follow too.
 - **Recent:** File → Open Recent lists the last ten projects and files. The last project is reopened at launch unless File → Reopen Last Project at Startup is off, or you closed it with File → Close Project.
-- **Fonts:** `~/.anydebug/settings.json` sets the font family and size for the app, the editor, and the terminals (Messages, the run tabs, the Debugger Log and the REPL line follow the terminal font). It is written with the defaults on first launch; View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
+- **Fonts:** `~/.pybenchide/settings.json` sets the font family and size for the app, the editor, and the terminals (Messages, the run tabs, the Debugger Log and the REPL line follow the terminal font). It is written with the defaults on first launch; View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
 
   ```json
   {
@@ -99,7 +99,7 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
       "editor":   { "family": "Menlo", "size": 14 },
       "terminal": { "family": "", "size": 12 }
     },
-    "tools": { "python": "~/.anydebug/tools/bin/python" }
+    "tools": { "python": "~/.pybenchide/tools/bin/python" }
   }
   ```
 
@@ -113,14 +113,14 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 - debugpy and jedi-language-server, installed once in a tools venv of their own:
 
 ```bash
-python3 -m venv ~/.anydebug/tools
-~/.anydebug/tools/bin/pip install debugpy jedi-language-server
+python3 -m venv ~/.pybenchide/tools
+~/.pybenchide/tools/bin/pip install debugpy jedi-language-server
 ```
 
-Then set it in `~/.anydebug/settings.json` (View → Open Settings File):
+Then set it in `~/.pybenchide/settings.json` (View → Open Settings File):
 
 ```json
-"tools": { "python": "~/.anydebug/tools/bin/python" }
+"tools": { "python": "~/.pybenchide/tools/bin/python" }
 ```
 
 Set the project's interpreter in the **Python** box on the toolbar. It defaults to `python3` (`python` on Windows). In a project with a `.venv/` or `venv/` in its root, that venv's interpreter is the default instead, shown greyed in the box. A relative path in the box (`.venv/bin/python`) is taken from the project root.
@@ -131,7 +131,7 @@ With `tools.python` empty, both run under the project's interpreter as before, a
 
 ## Raspberry Pi
 
-anydebugqt is a candidate for a Pi: it is native Qt and Python, with no JVM and no browser engine. With a debug session paused and the language server running, the whole process tree measured about 480 MB on a Mac, where PyCharm's was 3.4 GB idle. Raspberry Pi OS (Bookworm) ships Qt 6.4.2, the version the tests are developed against.
+pybenchide is a candidate for a Pi: it is native Qt and Python, with no JVM and no browser engine. With a debug session paused and the language server running, the whole process tree measured about 480 MB on a Mac, where PyCharm's was 3.4 GB idle. Raspberry Pi OS (Bookworm) ships Qt 6.4.2, the version the tests are developed against.
 
 **Tested:** built and run in a `debian:bookworm` arm64 container (Raspberry Pi OS's base) on an Apple Silicon Mac, with Qt 6.4.2 from Debian's archive and debugpy and jedi-language-server in a venv: **95 cases, 0 failures**. That covers the debugger, Evaluate Expression and View Value, the language server (definition, references, diagnostics, completion, hover), the terminal tabs and Run in Terminal.
 
@@ -147,14 +147,14 @@ To build on a Pi, on 64-bit Raspberry Pi OS (Bookworm):
 
 ```bash
 sudo apt install build-essential cmake git qt6-base-dev qt6-wayland libgl-dev python3-venv
-python3 -m venv ~/.venvs/anydebug
-~/.venvs/anydebug/bin/pip install debugpy jedi-language-server
+python3 -m venv ~/.venvs/pybenchide
+~/.venvs/pybenchide/bin/pip install debugpy jedi-language-server
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
-./build/anydebugqt
+./build/pybenchide
 ```
 
-Then set `"tools": { "python": "~/.venvs/anydebug/bin/python" }` in `~/.anydebug/settings.json`. Projects need nothing installed: a project's own `.venv` is found by itself, and otherwise the Python box names the interpreter to run.
+Then set `"tools": { "python": "~/.venvs/pybenchide/bin/python" }` in `~/.pybenchide/settings.json`. Projects need nothing installed: a project's own `.venv` is found by itself, and otherwise the Python box names the interpreter to run.
 
 - **`-j2`, not `-j4`:** compiling anyeditqt and PCRE2 four at a time can run a 2 GB board out of memory. Expect the build to take a while on a Pi 4.
 - **A venv is required for the tools:** Bookworm's pip refuses system-wide installs (PEP 668).
@@ -163,14 +163,14 @@ Then set `"tools": { "python": "~/.venvs/anydebug/bin/python" }` in `~/.anydebug
 
 ## Project settings
 
-The first time a folder is opened, `.anydebugqt/` is created in it:
+The first time a folder is opened, `.pybenchide/` is created in it:
 
 | File | Holds | Share it? |
 |---|---|---|
 | `project.json` | `interpreter` (the toolbar's Python box), `run` (the run configurations and the one selected), `args` (Current File's arguments), and `exclude`, the names and wildcards the tree hides | Yes |
-| `workspace.json` | open tabs and their caret positions, the current tab, watches, expanded tree folders | No: `.anydebugqt/.gitignore` lists it |
+| `workspace.json` | open tabs and their caret positions, the current tab, watches, expanded tree folders | No: `.pybenchide/.gitignore` lists it |
 
-Paths inside the project are stored relative to its root. Breakpoints are not saved: they last as long as their tab. Edit `exclude` by hand and reopen the project to apply it; the default hides `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.anydebugqt`, `*.pyc`, `.DS_Store`, `.idea`, `.vscode`, `.mypy_cache` and `.pytest_cache`. A settings file that does not parse is reported in the console and left untouched rather than overwritten.
+Paths inside the project are stored relative to its root. Breakpoints are not saved: they last as long as their tab. Edit `exclude` by hand and reopen the project to apply it; the default hides `.git`, `__pycache__`, `.venv`, `venv`, `node_modules`, `.pybenchide`, `*.pyc`, `.DS_Store`, `.idea`, `.vscode`, `.mypy_cache` and `.pytest_cache`. A settings file that does not parse is reported in the console and left untouched rather than overwritten.
 
 
 ## Build
@@ -178,8 +178,8 @@ Paths inside the project are stored relative to its root. Breakpoints are not sa
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/anydebugqt path/to/script.py
-./build/anydebugqt path/to/project/
+./build/pybenchide path/to/script.py
+./build/pybenchide path/to/project/
 ```
 
 The configure step fetches anyeditqt and anytermqt at pinned commits, plus PCRE2, nlohmann/json and utf8proc, which their cores use. Both are used unmodified. To build against a local anyeditqt checkout instead:
@@ -188,7 +188,7 @@ The configure step fetches anyeditqt and anytermqt at pinned commits, plus PCRE2
 cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 ```
 
-`./build/anydebugqt --check` prints which grammar corpus it found and the Qt version, then exits.
+`./build/pybenchide --check` prints which grammar corpus it found and the Qt version, then exits.
 
 ## Examples
 
@@ -210,7 +210,7 @@ Then:
 ./scripts/bundle-linux.sh --qt ~/Qt/6.10.3/gcc_64
 ```
 
-The script builds into `build-linux/` and stages a relocatable tree in `dist/anydebugqt/`: the binary behind a launcher that points it at the tree's own Qt (`lib/`, `plugins/`), the grammar corpus beside it, and the licence texts. A smoke test runs `--check` from the tree and fails unless Qt and the corpus both load from inside it. `bin/qt.conf` keeps Qt from scanning the build machine's plugin directory, and the Wayland plugin groups ship in the tree, so it starts on a Wayland desktop whose own Qt is a different version; the launcher falls back to X11 (`QT_QPA_PLATFORM=wayland;xcb`). Install `qt6-wayland` on the build machine so those groups are there to copy. It then writes `dist/anydebugqt-<version>-linux-<arch>.tar.gz` with a `.sha256` beside it. `--install` runs the tree's `install.sh`: a link in `~/.local/bin` and a menu entry. `--tools` also makes `~/.anydebug/tools` (a venv with debugpy and jedi-language-server) and sets `tools.python` in `settings.json`, keeping the rest of the file. The same `install.sh` is in the tarball, so a tree unpacked on another machine installs the same way.
+The script builds into `build-linux/` and stages a relocatable tree in `dist/pybenchide/`: the binary behind a launcher that points it at the tree's own Qt (`lib/`, `plugins/`), the grammar corpus beside it, and the licence texts. A smoke test runs `--check` from the tree and fails unless Qt and the corpus both load from inside it. `bin/qt.conf` keeps Qt from scanning the build machine's plugin directory, and the Wayland plugin groups ship in the tree, so it starts on a Wayland desktop whose own Qt is a different version; the launcher falls back to X11 (`QT_QPA_PLATFORM=wayland;xcb`). Install `qt6-wayland` on the build machine so those groups are there to copy. It then writes `dist/pybenchide-<version>-linux-<arch>.tar.gz` with a `.sha256` beside it. `--install` runs the tree's `install.sh`: a link in `~/.local/bin` and a menu entry. `--tools` also makes `~/.pybenchide/tools` (a venv with debugpy and jedi-language-server) and sets `tools.python` in `settings.json`, keeping the rest of the file. The same `install.sh` is in the tarball, so a tree unpacked on another machine installs the same way.
 
 ## Packaging (macOS)
 
@@ -220,9 +220,9 @@ The script builds into `build-linux/` and stages a relocatable tree in `dist/any
 ./scripts/bundle-mac.sh --qt ~/Qt/6.10.3/macos --zip
 ```
 
-The script builds `build-mac/anydebugqt.app` and deploys Qt into it with the `macdeployqt` from the same Qt the app linked against. It removes the build's absolute rpath to that Qt and ad-hoc signs the bundle. A smoke test then runs `--check` from inside the bundle, with dyld logging on, and fails unless both Qt and the grammar corpus load from inside the bundle. `--install` copies the bundle to /Applications and registers it, and Finder shows it as AnyDebug. `--zip` and `--dmg` write to `dist/`. Run `./scripts/bundle-mac.sh --help` for the options.
+The script builds `build-mac/pybenchide.app` and deploys Qt into it with the `macdeployqt` from the same Qt the app linked against. It removes the build's absolute rpath to that Qt and ad-hoc signs the bundle. A smoke test then runs `--check` from inside the bundle, with dyld logging on, and fails unless both Qt and the grammar corpus load from inside the bundle. `--install` copies the bundle to /Applications and registers it, and Finder shows it as PyBenchIDE. `--zip` and `--dmg` write to `dist/`. Run `./scripts/bundle-mac.sh --help` for the options.
 
-Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. The same goes for `tools.python`. Each run prints the interpreter it used to its run tab (`[anydebugqt] python: ...`), and the tools interpreter when it is a different one (`[anydebugqt] debugpy from: ...`). To use a different one, put its full path in the Python box.
+Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. The same goes for `tools.python`. Each run prints the interpreter it used to its run tab (`[pybenchide] python: ...`), and the tools interpreter when it is a different one (`[pybenchide] debugpy from: ...`). To use a different one, put its full path in the Python box.
 
 Licence texts for everything the binary carries go into `Contents/Resources`; see `THIRD_PARTY_NOTICES.md`.
 
@@ -235,7 +235,7 @@ scripts\bundle-windows.bat
 scripts\bundle-windows.bat --qt C:\Qt\6.10.3\msvc2022_64 --zip
 ```
 
-The script builds with the MSVC toolchain, deploys Qt into a self-contained folder with the `windeployqt` from that same Qt (not whichever is on PATH), adds the MSVC runtime, the grammar corpus and the licence texts, and smoke-tests the folder with `anydebugqt --check`. `--zip` writes `dist\anydebugqt-<version>-windows-x64.zip`. Without `--qt` it uses `CMAKE_PREFIX_PATH`, then `Qt6_DIR`, then the newest `C:\Qt\6.*\msvc*_64`. As on the other platforms, Python and its tools are not in the folder: put debugpy and jedi-language-server in the interpreter named by `tools.python` in `%USERPROFILE%\.anydebug\settings.json`, or in the project's own.
+The script builds with the MSVC toolchain, deploys Qt into a self-contained folder with the `windeployqt` from that same Qt (not whichever is on PATH), adds the MSVC runtime, the grammar corpus and the licence texts, and smoke-tests the folder with `pybenchide --check`. `--zip` writes `dist\pybenchide-<version>-windows-x64.zip`. Without `--qt` it uses `CMAKE_PREFIX_PATH`, then `Qt6_DIR`, then the newest `C:\Qt\6.*\msvc*_64`. As on the other platforms, Python and its tools are not in the folder: put debugpy and jedi-language-server in the interpreter named by `tools.python` in `%USERPROFILE%\.pybenchide\settings.json`, or in the project's own.
 
 ## Tests
 
@@ -247,7 +247,7 @@ There are 199 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
-- Project tests: `.anydebugqt/` round trips, the tree (ported from anyfileqt's folder-tree cases, plus files and exclusions), recent lists, and the window restoring a project and debugging from the tree.
+- Project tests: `.pybenchide/` round trips, the tree (ported from anyfileqt's folder-tree cases, plus files and exclusions), recent lists, and the window restoring a project and debugging from the tree.
 - The bottom panel: terminal tabs on real shells, venv activation, and Run in Terminal answering `input()`.
 - `settings.json`: defaults, fonts applied live, a broken file left alone.
 - Library code: Step Into staying in user code by default, and with Step Into Library Code on, a site-packages module opened read-only under the library bar, greyed in the Call Stack, kept out of the workspace and recents, and unlocked by Edit Anyway.
@@ -262,7 +262,7 @@ There are 199 cases in one binary:
 - Files changed on disk: the watcher ignoring its own saves and same-content rewrites, following replace-by-rename and delete-then-recreate, and a recheck finding what no event reported; the window reloading a clean tab with its caret and breakpoints, Reload and Keep Mine on a modified one, a deleted file's tab, and a tab renamed in the tree.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
-The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `ANYDEBUG_TARGET_PYTHON` to test a different Python version. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring, and `ANYDEBUG_TIMES=1` prints each case's time.
+The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `PYBENCHIDE_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `PYBENCHIDE_TARGET_PYTHON` to test a different Python version. With `PYBENCHIDE_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/pybenchide_tests <substring>` runs only the cases whose names contain that substring, and `PYBENCHIDE_TIMES=1` prints each case's time.
 
 ## How it is put together
 
@@ -272,13 +272,13 @@ src/debugsession.*   one debug run: the debugpy process, the handshake, stops, s
 src/runprocess.*     one plain run: the interpreter on the script, no debugger
 src/runinstance.*    a run configuration's tab and whichever of the two runs it
 src/mainwindow.*     editor tabs and the docks; turns the runs' signals into UI
-src/project.*        a folder as the project: .anydebugqt/project.json and workspace.json
+src/project.*        a folder as the project: .pybenchide/project.json and workspace.json
 src/projecttree.*    the Project tree, adapted from anyfileqt's navigation pane
 src/recents.*        File > Open Recent, in QSettings
 src/fsutil.*         natural sort and Reveal in Finder, taken from anyfileqt
 src/appearance.*     View > Appearance: System, Light, Dark, taken from anyeditqt
 src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodified
-src/appsettings.*    ~/.anydebug/settings.json: fonts and the tools interpreter, reloaded on save
+src/appsettings.*    ~/.pybenchide/settings.json: fonts and the tools interpreter, reloaded on save
 src/runconfigdialog.* Debug > Edit Run Configurations
 src/toolicons.*      the toolbar's icons, drawn with QPainter in light and dark sets
 src/evaluatedialog.* Debug > Evaluate Expression

@@ -11,7 +11,7 @@ namespace recents {
 namespace {
 
 QStringList read(const char *key, bool dirs) {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     const QStringList stored = s.value(key).toStringList();
     QStringList out;
     for (const QString &p : stored) {
@@ -25,7 +25,7 @@ QStringList read(const char *key, bool dirs) {
 void push(const char *key, const QString &path) {
     const QString p = DebugSession::normalizePath(path);
     if (p.isEmpty()) return;
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     QStringList l = s.value(key).toStringList();
     l.removeAll(p);
     l.prepend(p);
@@ -41,18 +41,18 @@ void addFile(const QString &path) { push("recentFiles", path); }
 void addProject(const QString &path) { push("recentProjects", path); }
 
 void clear() {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     s.remove("recentFiles");
     s.remove("recentProjects");
 }
 
 QString lastProject() {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     return s.value("lastProject").toString();
 }
 
 void setLastProject(const QString &path) {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     if (path.isEmpty())
         s.remove("lastProject");
     else
@@ -60,12 +60,12 @@ void setLastProject(const QString &path) {
 }
 
 bool reopenLastProject() {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     return s.value("reopenLastProject", true).toBool();
 }
 
 void setReopenLastProject(bool on) {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     s.setValue("reopenLastProject", on);
 }
 

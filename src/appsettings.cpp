@@ -114,7 +114,7 @@ QByteArray literalBackslashes(const QByteArray &in) {
 }  // namespace
 
 AppSettings::AppSettings(QObject *parent) : QObject(parent) {
-    const QString env = qEnvironmentVariable("ANYDEBUG_SETTINGS");
+    const QString env = qEnvironmentVariable("PYBENCHIDE_SETTINGS");
     path_ = env.isEmpty() ? defaultPath() : QFileInfo(env).absoluteFilePath();
     // Editors save in bursts (truncate then write, or write a temporary file
     // and rename it over), so one change can arrive as several events.
@@ -126,7 +126,7 @@ AppSettings::AppSettings(QObject *parent) : QObject(parent) {
 }
 
 QString AppSettings::defaultPath() {
-    return QDir::homePath() + QStringLiteral("/.anydebug/settings.json");
+    return QDir::homePath() + QStringLiteral("/.pybenchide/settings.json");
 }
 
 bool AppSettings::load(QString *error) {

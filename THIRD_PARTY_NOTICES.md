@@ -1,11 +1,11 @@
 # Third-party notices
 
-anydebugqt is licensed under the GNU General Public License v3.0; see `LICENSE`.
+pybenchide is licensed under the GNU General Public License v3.0; see `LICENSE`.
 It incorporates the components below, whose licences require their copyright
 notices and warranty disclaimers to be reproduced in the materials distributed
 with a binary.
 
-**Most of this arrives through anyeditqt.** anydebugqt builds anyeditqt's
+**Most of this arrives through anyeditqt.** pybenchide builds anyeditqt's
 `aced::core` and `acedqt::core` from source, pinned by commit in
 `CMakeLists.txt`, and ships anyeditqt's grammar corpus as
 `Resources/grammars.json`. So it carries everything anyeditqt carries except
@@ -28,9 +28,9 @@ scripts copy `LICENSE`, this file and `licenses/` into every binary package.
 - GNU Lesser General Public License v3.0
 - https://www.qt.io/
 
-anydebugqt uses Qt 6 (QtCore, QtGui, QtWidgets, QtNetwork) and links against
+pybenchide uses Qt 6 (QtCore, QtGui, QtWidgets, QtNetwork) and links against
 the unmodified Qt shared libraries dynamically. Qt is not modified, statically
-linked, or otherwise incorporated into the anydebugqt binary. anydebugqt is
+linked, or otherwise incorporated into the pybenchide binary. pybenchide is
 conveyed under GPLv3, which LGPLv3 section 3 expressly permits.
 
 The dynamic link is what preserves the LGPL's relinking right: a recipient may
@@ -296,9 +296,9 @@ NOTICE file it carries.
 
 ## Not shipped
 
-**debugpy** (MIT, Microsoft) is not part of anydebugqt and is not in any
+**debugpy** (MIT, Microsoft) is not part of pybenchide and is not in any
 package. The user installs it into their own Python interpreter, and
-anydebugqt starts it as a separate process and talks to it over a local socket
+pybenchide starts it as a separate process and talks to it over a local socket
 using the Debug Adapter Protocol.
 
 **Python** is likewise the user's own and is not bundled.

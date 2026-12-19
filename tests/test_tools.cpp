@@ -7,7 +7,7 @@
 // Each case makes a bare venv (--without-pip, so nothing from the test
 // interpreter's site-packages is visible in it) and drops marker_pkg.py into
 // its site-packages: a module only that venv has. testPython() is the tools
-// interpreter. ANYDEBUG_TARGET_PYTHON, when set, is the Python the bare venv
+// interpreter. PYBENCHIDE_TARGET_PYTHON, when set, is the Python the bare venv
 // is made from, to run the script under a different version than the tools.
 #include <QAction>
 #include <QApplication>
@@ -114,15 +114,15 @@ TEST(tools_python_is_read_from_settings_json) {
     CHECK(s.load());
     CHECK(sf.read().contains("\"tools\""));  // in the defaults, to be found
     CHECK(s.toolsPython().isEmpty());
-    sf.write(toolsJson("~/.anydebug/tools/bin/python"));
+    sf.write(toolsJson("~/.pybenchide/tools/bin/python"));
     CHECK(s.load());
-    CHECK_EQ(s.toolsPython(), QDir::homePath() + "/.anydebug/tools/bin/python");
+    CHECK_EQ(s.toolsPython(), QDir::homePath() + "/.pybenchide/tools/bin/python");
     sf.write("{\"tools\": {\"python\": 3}}");
     QString err;
     CHECK(!s.load(&err));
     CHECK(err.contains("tools.python"));
     // A failed load keeps what was in force.
-    CHECK_EQ(s.toolsPython(), QDir::homePath() + "/.anydebug/tools/bin/python");
+    CHECK_EQ(s.toolsPython(), QDir::homePath() + "/.pybenchide/tools/bin/python");
     sf.write("{\"fonts\": {}}");  // a file from before tools existed
     CHECK(s.load());
     CHECK(s.toolsPython().isEmpty());
@@ -133,10 +133,10 @@ TEST(tools_python_takes_a_windows_path_with_single_backslashes) {
     AppSettings s;
     // As pasted from Explorer: \U and \s are illegal JSON escapes, and the
     // whole file used to fail to load.
-    sf.write("{\"tools\": {\"python\": \"C:\\Users\\speterman\\anydebug-tools\\Scripts\\python.exe\"}}");
+    sf.write("{\"tools\": {\"python\": \"C:\\Users\\speterman\\pybenchide-tools\\Scripts\\python.exe\"}}");
     QString err;
     CHECK(s.load(&err));
-    CHECK_EQ(s.toolsPython(), QStringLiteral("C:\\Users\\speterman\\anydebug-tools\\Scripts\\python.exe"));
+    CHECK_EQ(s.toolsPython(), QStringLiteral("C:\\Users\\speterman\\pybenchide-tools\\Scripts\\python.exe"));
     // Written properly, it reads the same and the lenient pass never runs.
     sf.write("{\"tools\": {\"python\": \"C:\\\\Users\\\\speterman\\\\python.exe\"}}");
     CHECK(s.load(&err));
@@ -199,8 +199,8 @@ TEST(the_tools_python_debugs_a_project_venv_without_debugpy) {
     CHECK_EQ(unquote(eval(s, "marker_pkg.WHERE", f)), QStringLiteral("project venv"));
     CHECK_EQ(eval(s, "any('site-packages' in p and not p.startswith(sys.prefix) for p in sys.path)", f),
              QStringLiteral("False"));
-    CHECK(run.out.contains("[anydebugqt] python: " + v.python));
-    CHECK(run.out.contains("[anydebugqt] debugpy from: "));
+    CHECK(run.out.contains("[pybenchide] python: " + v.python));
+    CHECK(run.out.contains("[pybenchide] debugpy from: "));
     s.resume();
     CHECK(waitFor([&] { return run.terminated; }, 30000));
     CHECK(run.out.contains("got project venv"));

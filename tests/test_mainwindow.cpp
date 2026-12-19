@@ -213,13 +213,13 @@ TEST(an_uncaught_exception_pauses_on_the_raising_line) {
     CHECK(rowHas(ed, LM::ExecutionPoint, 1));
     CHECK(w->runConsole()->toPlainText().contains("exception"));
     // Shot for eyeballing, when asked for.
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (!shot.isEmpty()) w->grab().save(shot + "-exception.png");
     finish(w);
 }
 
 TEST(window_screenshot_when_asked) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     Workspace ws;
     auto *w = makeWindow();

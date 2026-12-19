@@ -1,6 +1,6 @@
 # CMakeLists.txt
 #
-# anydebugqt -- a Qt front end for debugging Python, on the anyeditqt editor
+# pybenchide -- a Qt front end for debugging Python, on the anyeditqt editor
 # widget and the Debug Adapter Protocol. debugpy does the debugging; this is
 # the client side of DAP plus the UI.
 #
@@ -13,7 +13,7 @@
 #   cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 
 cmake_minimum_required(VERSION 3.21)
-project(anydebugqt VERSION 0.4.0 LANGUAGES C CXX)
+project(pybenchide VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,13 +24,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)
 endif()
 
-option(ANYDEBUG_BUILD_TESTS "Build the test suites" ON)
+option(PYBENCHIDE_BUILD_TESTS "Build the test suites" ON)
 
 # At the top level, or ctest against the build directory finds nothing.
 enable_testing()
 
 find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Network)
-message(STATUS "anydebugqt: Qt ${Qt6_VERSION} at ${Qt6_DIR}")
+message(STATUS "pybenchide: Qt ${Qt6_VERSION} at ${Qt6_DIR}")
 
 # NOT qt_standard_project_setup(): 6.3+, and Ubuntu 24.04 ships 6.4 but older
 # distributions satisfy find_package(Qt6 6.2) and then fail on it.
@@ -63,7 +63,7 @@ endif()
 set(ACED_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${anyeditqt_SOURCE_DIR}/core   ${anyeditqt_BINARY_DIR}/core)
 add_subdirectory(${anyeditqt_SOURCE_DIR}/widget ${anyeditqt_BINARY_DIR}/widget)
-set(ANYDEBUG_GRAMMARS "${anyeditqt_SOURCE_DIR}/grammars/grammars.json")
+set(PYBENCHIDE_GRAMMARS "${anyeditqt_SOURCE_DIR}/grammars/grammars.json")
 
 # --- anytermqt --------------------------------------------------------------
 #
@@ -99,7 +99,7 @@ endif()
 
 # --- the app ----------------------------------------------------------------
 
-add_library(anydebug_lib STATIC
+add_library(pybenchide_lib STATIC
     src/dapclient.cpp
     src/dapclient.h
     src/debugsession.cpp
@@ -147,36 +147,36 @@ add_library(anydebug_lib STATIC
     src/terminaltab.cpp
     src/terminaltab.h
 )
-target_include_directories(anydebug_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(anydebug_lib PUBLIC acedqt::core qtpyte::core Qt6::Widgets Qt6::Network)
-target_compile_definitions(anydebug_lib PRIVATE
-    ANYDEBUG_VERSION="${PROJECT_VERSION}"
-    ANYDEBUG_SOURCE_GRAMMARS="${ANYDEBUG_GRAMMARS}")
+target_include_directories(pybenchide_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(pybenchide_lib PUBLIC acedqt::core qtpyte::core Qt6::Widgets Qt6::Network)
+target_compile_definitions(pybenchide_lib PRIVATE
+    PYBENCHIDE_VERSION="${PROJECT_VERSION}"
+    PYBENCHIDE_SOURCE_GRAMMARS="${PYBENCHIDE_GRAMMARS}")
 if(MSVC)
-    target_compile_options(anydebug_lib PRIVATE /W4)
+    target_compile_options(pybenchide_lib PRIVATE /W4)
 else()
-    target_compile_options(anydebug_lib PRIVATE -Wall -Wextra)
+    target_compile_options(pybenchide_lib PRIVATE -Wall -Wextra)
 endif()
 
-add_executable(anydebugqt src/main.cpp)
-target_link_libraries(anydebugqt PRIVATE anydebug_lib)
-target_compile_definitions(anydebugqt PRIVATE ANYDEBUG_VERSION="${PROJECT_VERSION}")
+add_executable(pybenchide src/main.cpp)
+target_link_libraries(pybenchide PRIVATE pybenchide_lib)
+target_compile_definitions(pybenchide PRIVATE PYBENCHIDE_VERSION="${PROJECT_VERSION}")
 # Read by src/Info.plist.in. CMAKE_OSX_DEPLOYMENT_TARGET is usually unset, and
 # an empty LSMinimumSystemVersion is worse than an absent one.
 if(CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(ANYDEBUG_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(PYBENCHIDE_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
 else()
-    set(ANYDEBUG_MIN_MACOS "11.0")
+    set(PYBENCHIDE_MIN_MACOS "11.0")
 endif()
 
 # MACOSX_BUNDLE as a TARGET property, not CMAKE_MACOSX_BUNDLE: the global
 # switch would make the test binary a .app too. scripts/bundle-mac.sh finds
-# anydebugqt.app by this target's name.
-set_target_properties(anydebugqt PROPERTIES
+# pybenchide.app by this target's name.
+set_target_properties(pybenchide PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE
-    MACOSX_BUNDLE_BUNDLE_NAME "AnyDebug"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "org.anyeditqt.anydebug"
+    MACOSX_BUNDLE_BUNDLE_NAME "PyBenchIDE"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "org.anyeditqt.pybenchide"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_COPYRIGHT "Copyright (C) 2026 Scott Peterman. GPLv3."
@@ -186,24 +186,24 @@ set_target_properties(anydebugqt PROPERTIES
 # Static PCRE2 must not leak into the dynamic symbol table, or Qt's own
 # libpcre2 (via glib) resolves against our copy. Same rule as anyedit.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_options(anydebugqt PRIVATE "LINKER:--exclude-libs,ALL")
+    target_link_options(pybenchide PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
 
 # The grammar corpus beside the binary, where grammarpath.cpp looks first.
 if(APPLE)
-    set(_res_dir "$<TARGET_BUNDLE_CONTENT_DIR:anydebugqt>/Resources")
+    set(_res_dir "$<TARGET_BUNDLE_CONTENT_DIR:pybenchide>/Resources")
 else()
-    set(_res_dir "$<TARGET_FILE_DIR:anydebugqt>/Resources")
+    set(_res_dir "$<TARGET_FILE_DIR:pybenchide>/Resources")
 endif()
-add_custom_command(TARGET anydebugqt POST_BUILD
+add_custom_command(TARGET pybenchide POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_res_dir}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ANYDEBUG_GRAMMARS}" "${_res_dir}/grammars.json"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PYBENCHIDE_GRAMMARS}" "${_res_dir}/grammars.json"
     VERBATIM)
 
 # --- tests ------------------------------------------------------------------
 
-if(ANYDEBUG_BUILD_TESTS)
-    add_executable(anydebug_tests
+if(PYBENCHIDE_BUILD_TESTS)
+    add_executable(pybenchide_tests
         tests/main.cpp
         tests/harness.h
         tests/testutil.h
@@ -228,22 +228,22 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_runs.cpp
         tests/test_editormenu.cpp
     )
-    target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
-    target_compile_definitions(anydebug_tests PRIVATE
-        ANYDEBUG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
-        ANYDEBUG_SOURCE_GRAMMARS="${ANYDEBUG_GRAMMARS}")
-    add_test(NAME anydebug COMMAND anydebug_tests)
-    # Offscreen, and a real python with debugpy on PATH. ANYDEBUG_PYTHON
+    target_link_libraries(pybenchide_tests PRIVATE pybenchide_lib)
+    target_compile_definitions(pybenchide_tests PRIVATE
+        PYBENCHIDE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        PYBENCHIDE_SOURCE_GRAMMARS="${PYBENCHIDE_GRAMMARS}")
+    add_test(NAME pybenchide COMMAND pybenchide_tests)
+    # Offscreen, and a real python with debugpy on PATH. PYBENCHIDE_PYTHON
     # overrides which interpreter the session tests use.
     # One ctest test for the whole suite, so this is the suite's limit. A
     # Windows runner starts Python processes several times slower, and 300s
     # cut the suite off part way through.
     if(WIN32)
-        set(_anydebug_test_timeout 1200)
+        set(_pybenchide_test_timeout 1200)
     else()
-        set(_anydebug_test_timeout 300)
+        set(_pybenchide_test_timeout 300)
     endif()
-    set_tests_properties(anydebug PROPERTIES
+    set_tests_properties(pybenchide PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT ${_anydebug_test_timeout})
+        TIMEOUT ${_pybenchide_test_timeout})
 endif()

@@ -1,6 +1,6 @@
 // tests/test_readme.cpp
 //
-// ANYDEBUG_SHOT=/path/prefix renders the README's feature screenshots from
+// PYBENCHIDE_SHOT=/path/prefix renders the README's feature screenshots from
 // the netdemo project (tests/fixtures/netdemo): <prefix>-terminal.png,
 // -completion.png, -hover.png, -references.png, -evaluate.png,
 // -hover-value.png, -runs.png, -editor-menu.png and -runconfigs.png.
@@ -71,7 +71,7 @@ void shoot(QWidget *w, const QString &file, const QRect &area = QRect()) {
 }  // namespace
 
 TEST(readme_feature_screenshots) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     QTemporaryDir t;
     const QString r = QDir(t.path()).canonicalPath() + "/netdemo";
@@ -92,9 +92,9 @@ TEST(readme_feature_screenshots) {
     w.move(0, 0);
     w.resize(1400, 860);
     w.show();
-    // Dark by default, as the README shows them; ANYDEBUG_SHOT_APPEARANCE=light
+    // Dark by default, as the README shows them; PYBENCHIDE_SHOT_APPEARANCE=light
     // for the light set.
-    w.setAppearance(qEnvironmentVariable("ANYDEBUG_SHOT_APPEARANCE") == "light"
+    w.setAppearance(qEnvironmentVariable("PYBENCHIDE_SHOT_APPEARANCE") == "light"
                         ? appearance::Mode::Light
                         : appearance::Mode::Dark);
     w.setDiagnosticsDelay(50);
@@ -243,5 +243,5 @@ TEST(readme_feature_screenshots) {
         shoot(&w, shot + "-runconfigs.png", QRect(0, 0, 1400, 860));
     }
     w.setAppearance(appearance::Mode::System);
-    QSettings("anydebugqt", "anydebugqt").remove("watches");
+    QSettings("pybenchide", "pybenchide").remove("watches");
 }

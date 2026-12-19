@@ -30,11 +30,11 @@ inline void pump(int ms) {
 }
 
 inline QString fixture(const char *name) {
-    return QDir(QStringLiteral(ANYDEBUG_FIXTURES)).absoluteFilePath(QString::fromUtf8(name));
+    return QDir(QStringLiteral(PYBENCHIDE_FIXTURES)).absoluteFilePath(QString::fromUtf8(name));
 }
 
 // Which interpreter the session tests run. It must have debugpy.
 inline QString testPython() {
-    const QString p = qEnvironmentVariable("ANYDEBUG_PYTHON");
+    const QString p = qEnvironmentVariable("PYBENCHIDE_PYTHON");
     return p.isEmpty() ? QStringLiteral("python3") : p;
 }

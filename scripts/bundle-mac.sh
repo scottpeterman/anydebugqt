@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/bundle-mac.sh
 #
-# Packages anydebugqt as anydebugqt.app, deployed with macdeployqt. Finder shows
-# it as "AnyDebug", from CFBundleDisplayName.
+# Packages pybenchide as pybenchide.app, deployed with macdeployqt. Finder shows
+# it as "PyBenchIDE", from CFBundleDisplayName.
 #
 #   ./scripts/bundle-mac.sh
 #   ./scripts/bundle-mac.sh --qt ~/Qt/6.10.3/macos
@@ -13,7 +13,7 @@
 #   ./scripts/bundle-mac.sh --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 #
 # anyfileqt's bundle-mac.sh, with anyeditqt's grammar-corpus checks put back:
-# anydebugqt ships Resources/grammars.json, which anyfile does not. Every guard
+# pybenchide ships Resources/grammars.json, which anyfile does not. Every guard
 # is there for the reason given in those scripts' comments, kept here.
 #
 # WHAT IS NOT IN THE BUNDLE: Python and debugpy. The app runs the user's own
@@ -54,7 +54,7 @@ SDK=""
 MAKE_DMG=0
 MAKE_ZIP=0
 INSTALL=0
-TARGET="anydebugqt"
+TARGET="pybenchide"
 ARCH="$(uname -m)"
 
 while [[ $# -gt 0 ]]; do
@@ -178,7 +178,7 @@ if [[ ${#MISSING[@]} -gt 0 ]]; then
      Update the whole tree (git pull), not only scripts/bundle-mac.sh."
 fi
 
-VERSION="$(sed -n 's/^project(anydebugqt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+VERSION="$(sed -n 's/^project(pybenchide VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 [[ -n "${VERSION}" ]] || die "could not read the version out of CMakeLists.txt"
 
 # --- 1. build --------------------------------------------------------------
@@ -225,10 +225,10 @@ fi
 # Every option passed EXPLICITLY. option() honours an existing cache entry, so
 # a default changed in CMakeLists.txt does not reach a build directory that
 # already exists.
-CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=OFF
+CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DPYBENCHIDE_BUILD_TESTS=OFF
             "-DCMAKE_OSX_ARCHITECTURES=${ARCH}" "-DCMAKE_OSX_SYSROOT=${SDK}")
 # NOT -DCMAKE_MACOSX_BUNDLE=ON: that applies to every executable, tests
-# included. anydebugqt carries MACOSX_BUNDLE as a target property instead.
+# included. pybenchide carries MACOSX_BUNDLE as a target property instead.
 [[ -n "${QTPREFIX}" ]] && CMAKE_ARGS+=("-DCMAKE_PREFIX_PATH=${QTPREFIX}")
 # Configure fetches anyeditqt, PCRE2 and nlohmann/json from github.com into
 # ${BUILD_DIR}/_deps. Behind a TLS-inspecting proxy that is where it fails,
@@ -272,7 +272,7 @@ if [[ -z "${APP}" ]]; then
     PLAIN="$(find "${BUILD_DIR}" -type f -name "${TARGET}" | head -1)"
     if [[ -n "${PLAIN}" && -x "${PLAIN}" ]]; then
         die "${TARGET} built as a plain executable, not a .app.
-     anydebugqt carries MACOSX_BUNDLE as a target property in CMakeLists.txt;
+     pybenchide carries MACOSX_BUNDLE as a target property in CMakeLists.txt;
      check that the property is still there."
     fi
     die "no ${TARGET}.app and no ${TARGET} binary after the build"
@@ -288,7 +288,7 @@ mkdir -p "${APP}/Contents/Resources"
 # THE GRAMMAR CORPUS is copied by the build (POST_BUILD in CMakeLists.txt), not
 # here, so a plain `cmake --build` gives a runnable .app too. Checked rather
 # than trusted: without it the editor is uncoloured, and nothing else fails.
-# Contents/MacOS/anydebugqt finds it as ../Resources/grammars.json, the second
+# Contents/MacOS/pybenchide finds it as ../Resources/grammars.json, the second
 # place src/grammarpath.cpp looks.
 CORPUS_FILE="${APP}/Contents/Resources/grammars.json"
 [[ -f "${CORPUS_FILE}" ]] || die "Resources/grammars.json is not in the bundle; the
@@ -486,11 +486,11 @@ fi
 
 say "architecture: $(lipo -archs "${BIN}")"
 
-# anydebugqt --check: no window, no event loop, nothing written. It loads the
+# pybenchide --check: no window, no event loop, nothing written. It loads the
 # grammar corpus the way the app does, prints where from, the mode count and
 # the Qt version, and exits. Given NO path on purpose: this is the only run
 # that proves the bundle finds its own corpus.
-say "smoke test: anydebugqt --check from inside the bundle"
+say "smoke test: pybenchide --check from inside the bundle"
 # macOS has no timeout(1) unless coreutils is installed. Either way the script
 # must not depend on it being there.
 TIMEOUT=""
@@ -499,14 +499,14 @@ command -v gtimeout >/dev/null 2>&1 && TIMEOUT="gtimeout 30"
 
 # EXPORTED OR UNSET, never set to the empty string. QT_QPA_PLATFORM="" is a
 # request for a plugin whose name is the empty string, and aborts exactly like
-# a bundle missing its plugins. ANYDEBUGQT_GRAMMARS unset for the same reason
+# a bundle missing its plugins. PYBENCHIDEQT_GRAMMARS unset for the same reason
 # the corpus path is not passed: an override would hide a broken bundle.
 if [[ -n "${QPA}" ]]; then
     export QT_QPA_PLATFORM="${QPA}"
 else
     unset QT_QPA_PLATFORM
 fi
-unset ANYDEBUGQT_GRAMMARS
+unset PYBENCHIDEQT_GRAMMARS
 # DYLD_PRINT_LIBRARIES turns the smoke test into the one check that actually
 # settles the question. Every check above reads what the binary SAYS it wants;
 # this reads what dyld actually opened.
@@ -527,11 +527,11 @@ grep -vE "OpenType support missing|dyld\[|^dyld:" <<<"${CHECK}" | sed 's/^/    /
 # 128+N is death by signal N: 137 is SIGKILL (an invalid signature on arm64),
 # 139 SIGSEGV, 134 SIGABRT. 124 is timeout(1) giving up.
 if [[ "${RC}" -eq 124 ]]; then
-    die "anydebugqt --check did not exit within 30s"
+    die "pybenchide --check did not exit within 30s"
 fi
 if [[ "${RC}" -ge 128 ]]; then
-    REPORT="$(ls -t "${HOME}"/Library/Logs/DiagnosticReports/anydebugqt*.ips 2>/dev/null | head -1 || true)"
-    die "anydebugqt --check crashed (exit ${RC}, signal $((RC - 128))).
+    REPORT="$(ls -t "${HOME}"/Library/Logs/DiagnosticReports/pybenchide*.ips 2>/dev/null | head -1 || true)"
+    die "pybenchide --check crashed (exit ${RC}, signal $((RC - 128))).
      Exit 137 is SIGKILL: on Apple Silicon, almost always an invalid code
      signature on the binary or on a library inside the bundle.
      Crash report: ${REPORT:-none found in ~/Library/Logs/DiagnosticReports}"
@@ -603,13 +603,13 @@ fi
 
 if [[ "${MAKE_DMG}" -eq 1 ]]; then
     mkdir -p dist
-    # anydebugqt-<version>-<os>-<arch>.<ext>, the same shape as the other
+    # pybenchide-<version>-<os>-<arch>.<ext>, the same shape as the other
     # projects' artifacts. Release asset names cannot be changed once anyone
     # has linked one.
-    DMG="dist/anydebugqt-${VERSION}-macos-${ARCH}.dmg"
+    DMG="dist/pybenchide-${VERSION}-macos-${ARCH}.dmg"
     say "writing ${DMG}"
     rm -f "${DMG}"
-    hdiutil create -volname "AnyDebug ${VERSION}" -srcfolder "${APP}" \
+    hdiutil create -volname "PyBenchIDE ${VERSION}" -srcfolder "${APP}" \
                    -ov -format UDZO "${DMG}"
     ls -lh "${DMG}"
     # Bare filename inside, so `shasum -a 256 -c` works wherever it is
@@ -625,10 +625,10 @@ fi
 # every framework binary, and unpacks to a layout macOS will not load. It also
 # drops the extended attributes part of the signature lives in, so the unzipped
 # app fails with "damaged and can't be opened". --keepParent puts
-# anydebugqt.app INSIDE the zip rather than spilling Contents/ out.
+# pybenchide.app INSIDE the zip rather than spilling Contents/ out.
 if [[ "${MAKE_ZIP}" -eq 1 ]]; then
     mkdir -p dist
-    ZIP="dist/anydebugqt-${VERSION}-macos-${ARCH}.zip"
+    ZIP="dist/pybenchide-${VERSION}-macos-${ARCH}.zip"
     say "writing ${ZIP}"
     rm -f "${ZIP}"
     ditto -c -k --sequesterRsrc --keepParent "${APP}" "${ZIP}"
@@ -671,10 +671,10 @@ if [[ "${INSTALL}" -eq 1 ]]; then
     # the Spotlight hit appear immediately rather than at the next rescan.
     LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     [[ -x "${LSREG}" ]] && "${LSREG}" -f "${DEST}" >/dev/null 2>&1 || true
-    say "installed. Spotlight should find it as AnyDebug within a few seconds."
+    say "installed. Spotlight should find it as PyBenchIDE within a few seconds."
     echo
     echo "open it with:"
-    echo "      open -a AnyDebug"
+    echo "      open -a PyBenchIDE"
 else
     echo
     echo "open it with:"
@@ -691,4 +691,4 @@ fi
 echo
 echo "debugging needs debugpy in the Python the app runs:"
 echo "      python3 -m pip install debugpy"
-echo "the console prints which interpreter each run used, as '[anydebugqt] python: ...'"
+echo "the console prints which interpreter each run used, as '[pybenchide] python: ...'"

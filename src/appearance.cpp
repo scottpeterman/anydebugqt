@@ -52,12 +52,12 @@ Mode fromString(const QString &s) {
 }
 
 Mode saved() {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     return fromString(s.value("appearance").toString());
 }
 
 void save(Mode m) {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     s.setValue("appearance", toString(m));
 }
 

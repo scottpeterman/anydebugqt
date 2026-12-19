@@ -1,10 +1,10 @@
 // src/main.cpp
 //
-//   anydebugqt [folder | script.py ...]
+//   pybenchide [folder | script.py ...]
 //                                  a folder opens as the project; files open
 //                                  in tabs, the first one current. With
 //                                  neither, the last project comes back.
-//   anydebugqt --check             print what it found and exit (smoke test)
+//   pybenchide --check             print what it found and exit (smoke test)
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
@@ -16,8 +16,8 @@
 #include "grammarpath.h"
 #include "mainwindow.h"
 
-#ifndef ANYDEBUG_VERSION
-#define ANYDEBUG_VERSION "dev"
+#ifndef PYBENCHIDE_VERSION
+#define PYBENCHIDE_VERSION "dev"
 #endif
 
 namespace {
@@ -46,11 +46,11 @@ public:
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    QApplication::setApplicationName("anydebugqt");
+    QApplication::setApplicationName("pybenchide");
     // No organization name: Qt puts per-app data under <org>/<app>, and with
-    // both "anydebugqt" the debugpy logs landed in anydebugqt/anydebugqt/.
+    // both "pybenchide" the debugpy logs landed in pybenchide/pybenchide/.
     // Settings are unaffected -- MainWindow names them explicitly.
-    QApplication::setApplicationVersion(QStringLiteral(ANYDEBUG_VERSION));
+    QApplication::setApplicationVersion(QStringLiteral(PYBENCHIDE_VERSION));
 
     QCommandLineParser cli;
     cli.setApplicationDescription("Qt front end for debugging Python with debugpy");

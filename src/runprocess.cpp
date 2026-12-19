@@ -95,7 +95,7 @@ bool RunProcess::start(const QString &script, const QStringList &args, const QSt
     outDecoder_.resetState();
     errDecoder_.resetState();
 
-    Q_EMIT output(tr("[anydebugqt] python: %1\n").arg(interpreter), false);
+    Q_EMIT output(tr("[pybenchide] python: %1\n").arg(interpreter), false);
     setState(State::Starting);
     if (inTerminal_) {
         QString err;

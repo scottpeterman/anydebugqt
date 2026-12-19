@@ -1,6 +1,6 @@
 // src/appsettings.h
 //
-// App-wide settings in ~/.anydebug/settings.json: the three fonts, for the
+// App-wide settings in ~/.pybenchide/settings.json: the three fonts, for the
 // app's own widgets, the editor, and the terminals and console; and the
 // tools interpreter.
 //
@@ -31,7 +31,7 @@
 // settings in force stay in force. Machine-local state (window layout,
 // recents) stays in QSettings; this file is for what a person edits.
 //
-// ANYDEBUG_SETTINGS overrides the path, which is how the tests keep away
+// PYBENCHIDE_SETTINGS overrides the path, which is how the tests keep away
 // from the real one.
 #pragma once
 

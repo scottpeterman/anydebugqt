@@ -176,7 +176,7 @@ Q_SIGNALS:
     void stopped(const QString &reason, const QString &description,
                  const QVector<DebugSession::StackFrame> &frames);
     void resumed();
-    // `killed`: the process did not exit on its own; anydebugqt killed it
+    // `killed`: the process did not exit on its own; pybenchide killed it
     // (Stop, or cleanup after a failed handshake). exitCode is then the
     // signal number on Unix and means nothing about the script.
     void terminated(int exitCode, bool killed);

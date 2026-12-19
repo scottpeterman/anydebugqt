@@ -61,8 +61,8 @@ inline void checkTrue(const char *file, int line, bool v, const char *expr) {
 
 inline int run() {
     int cases = 0;
-    // ANYDEBUG_TIMES=1: each case's time, to find the slow ones.
-    const bool times = !qEnvironmentVariableIsEmpty("ANYDEBUG_TIMES");
+    // PYBENCHIDE_TIMES=1: each case's time, to find the slow ones.
+    const bool times = !qEnvironmentVariableIsEmpty("PYBENCHIDE_TIMES");
     for (auto &c : registry()) {
         currentCase() = c.name;
         int before = failures();

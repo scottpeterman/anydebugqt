@@ -14,7 +14,7 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 
 ## A tour
 
-**Run configurations.** The box beside Start says what Start runs, whichever tab is in front: the script, its parameters, working directory and interpreter, edited in Run/Debug Configurations and kept in the project.
+**Run configurations.** The box beside Run and Debug says what they start, whichever tab is in front: the script, its parameters, working directory and interpreter, edited in Run/Debug Configurations and kept in the project.
 
 ![Run/Debug Configurations with two configurations](screenshots/anydebugqt-runconfigs.png)
 
@@ -32,7 +32,7 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 
 ![Completion after report. listing dict methods](screenshots/anydebugqt-completion.png)
 
-**Find References and the bottom panel.** Every use of a name, by file, in a References tab next to the Console, Problems and terminal tabs.
+**Find References and the bottom panel.** Every use of a name, by file, in a References tab next to Messages, Problems, the run tabs and terminal tabs.
 
 ![Find References on classify](screenshots/anydebugqt-references.png)
 
@@ -45,8 +45,10 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 ### Debugging
 
 - **Breakpoints:** click the lane left of the line numbers, or press F9. They stay on their code while you edit. A breakpoint debugpy could not bind shows as a hollow ring. If debugpy moves a breakpoint (one on a blank line goes to the nearest statement), the dot moves with it.
-- **Run configurations:** the box left of Start says what Start runs, whichever tab is in front. With Current File selected, Start runs the tab in front and saves it as a configuration named after the file, then selects it, as PyCharm does. Right-click → Debug in the tree does the same for that file. Edit Configurations (at the bottom of the box, or Debug → Edit Run Configurations) adds, copies and removes them and edits each one's script, parameters, working directory (blank: the project root) and interpreter (blank: the Python box). The Args box edits the selected configuration's parameters. They need a project; without one, Start runs the current tab.
-- **Stepping:** the toolbar's icons are the usual ones (hover for the name and key). Start/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). On a Mac, where F11 is Show Desktop, the step keys are PyCharm's: Step Over F8, Step Into F7, Step Out Shift+F8. The arrow marks where execution is, and a band marks the frame you are looking at.
+- **Run and Debug:** two buttons, as in PyCharm. **Run** (Ctrl+F5; Ctrl+R on a Mac) starts the script under its interpreter with no debugger in it: no debugpy, no adapter process, breakpoints ignored, so a run costs no more than running it from a shell (on a 2 GB Pi that is most of the difference). **Debug** (F5) starts it under debugpy. While the selected run is paused, the Debug button is Continue.
+- **Several at once:** each run configuration gets its own tab in the bottom panel, with its output and its exit line, reused by its next run. Any number run side by side: a server under Run while a client is paused under Debug, or two configurations of one script under Debug. The run whose tab you bring forward is the selected one: the Call Stack, Variables, Watch, Evaluate, hover values, the REPL line, the step buttons and the execution arrow all follow it, and selecting its tab selects its configuration in the box. A run that pauses takes the panes unless the selected one is paused too. Breakpoints belong to the editor and reach every debug run, including ones set while they run. Starting a configuration that is already running asks whether to stop and rerun it. Stop stops the selected run; its drop-down, and Debug → Stop All, reach the others. Closing a run's tab stops it.
+- **Run configurations:** the box left of Run and Debug says what they start, whichever tab is in front. With Current File selected, they start the tab in front and save it as a configuration named after the file, then select it, as PyCharm does. Right-click → Run or Debug in the tree does the same for that file. Edit Configurations (at the bottom of the box, or Debug → Edit Run Configurations) adds, copies and removes them and edits each one's script, parameters, working directory (blank: the project root) and interpreter (blank: the Python box). The Args box edits the selected configuration's parameters. They need a project; without one, Run and Debug start the current tab, and each file gets its own run tab.
+- **Stepping:** the toolbar's icons are the usual ones (hover for the name and key). Run (Ctrl+F5; Ctrl+R on a Mac), Debug/Continue (F5), Pause (F6), Stop (Shift+F5), Step Over (F10), Step Into (F11), Step Out (Shift+F11). On a Mac, where F11 is Show Desktop, the step keys are PyCharm's: Step Over F8, Step Into F7, Step Out Shift+F8. The arrow marks where execution is, and a band marks the frame you are looking at.
 - **Library code:** by default Step Into stays in your code and steps over calls into installed packages and the standard library (debugpy's `justMyCode`). Debug → Step Into Library Code, read at the next run, lets it go into them. A file it reaches outside the project, or in any `site-packages`, opens read-only under a yellow bar that names it, with an **Edit Anyway** button. Library frames are greyed in the Call Stack, library tabs are greyed too, and they are not saved with the workspace or added to the recent files. With the option on, Break on Raised Exceptions also stops on raises inside libraries.
 - **Call Stack:** click a frame to see its source line, variables and watches. The arrow stays on the line that is actually executing.
 - **Variables:** Locals and Globals, expanded lazily, so a large dict costs nothing until you open it.
@@ -55,12 +57,12 @@ Status: early, and in daily use on real network automation scripts (netmiko agai
 - **Right-click a variable** (in Variables, Watch, or the Evaluate dialog's result): Evaluate Expression opens the dialog already evaluated on it, and from inside the dialog Evaluate Here re-centres it on that item. View Value opens the whole value in its own window: a str as text with its line breaks (or as its repr), anything else pretty-printed to the window's width (or as its repr). Also Copy Value, Copy Name and Add to Watches.
 - **Hover values:** while paused, hovering a name shows its value.
 - **Exceptions:** the debugger pauses on uncaught exceptions and shows the type and message, for example `ZeroDivisionError: division by zero`. Debug → Break on Raised Exceptions pauses on every raise.
-- **Run in Terminal:** Debug → Run in Terminal (also on the toolbar) runs the script in its own terminal tab, so `input()`, `getpass` and curses work. The tab is named after the script and reused by the next run. With it off, the script's output comes to the Console and its stdin is closed.
+- **Run in Terminal:** Debug → Run in Terminal (also on the toolbar) runs or debugs the script in its own terminal tab, beside its run tab, so `input()`, `getpass` and curses work. The tab is named after the script and reused by that configuration's next run. With it off, the script's output comes to its run tab and its stdin is closed.
 - **When a run will not start:** Debug → Log Debugger Traffic shows every DAP (and language server) message in a Debugger Log tab. It also has debugpy write its own logs, to `~/Library/Application Support/anydebugqt/debugpy-logs` on a Mac and `~/.local/share/anydebugqt/debugpy-logs` on Linux. `scripts/dap_smoke.py` runs the same handshake outside the app, which tells you whether a problem is in the environment or in the app.
 
 ### Code intelligence
 
-jedi-language-server runs under the tools interpreter (`tools.python` in `settings.json`, see Requirements), or under the project's interpreter when that isn't set. Either way it reads the project's venv, so completion and Go to Definition reach its packages. Without it the editor and debugger work as before, the status bar says "Python LS: off", and the Console says why.
+jedi-language-server runs under the tools interpreter (`tools.python` in `settings.json`, see Requirements), or under the project's interpreter when that isn't set. Either way it reads the project's venv, so completion and Go to Definition reach its packages. Without it the editor and debugger work as before, the status bar says "Python LS: off", and Messages says why.
 
 - **Go to Definition:** F12, Cmd+B, or Cmd+click (Ctrl+click off the Mac). It reaches into the standard library and the venv's `site-packages`. Navigate → Back (Cmd+[ on a Mac, Alt+Left elsewhere) returns.
 - **Find References:** Shift+F12 or Option+F7: every use, by file, with each line's text, in a References tab. Double-click jumps.
@@ -76,10 +78,10 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 - **Edit menu:** Undo, Redo, Cut, Copy, Paste and Select All (on whatever line edit has the focus, otherwise the editor), Indent and Unindent, **Toggle Comment** (Cmd+/ on a Mac, Ctrl+/ elsewhere), **Duplicate Line or Selection** (Cmd+D / Ctrl+D) and **Go to Line** (Cmd+L on a Mac, Ctrl+G elsewhere; `42` or `42:7`, and Navigate → Back returns). Toggle Comment uses the file type's marker: `#` for Python, shell and YAML, `!` for Cisco configs, `//`, `--` and so on; it comments a block at its smallest indent and uncomments it when every line is already commented. Each command is one undo step.
 - **Find and Replace:** Edit → Find (Cmd+F on a Mac, Ctrl+F elsewhere) and Replace (Cmd+R / Ctrl+R) open a bar under the editor, filled from the selected text. Every match is highlighted, with a count such as "3 of 17", and Match Case, Whole Word and regular expressions are toggles on the bar. Enter, the arrows, F3 and Shift+F3 (Cmd+G and Cmd+Shift+G on a Mac) step through them; Replace and All replace, each as one undo step, and on a very large file Replace All runs with a progress bar and Cancel. Esc closes the bar. The replacement is literal text: `$1` is not a capture group. The bar is anyeditqt's.
 - **Files changed on disk:** after a `git pull`, a checkout, or an edit in another editor, an open tab with no unsaved changes reloads by itself and keeps its caret and breakpoints by line (a breakpoint past the new end of the file is dropped). A tab with unsaved changes is left as it is, under a yellow bar with **Reload** and **Keep Mine**; until one is chosen, Save asks before overwriting the newer file. A deleted file's tab is marked "(deleted)" and keeps its text, with **Close** and **Keep** on the bar; Save writes the file again, and if the file comes back (switching to a branch that has it), the tab reloads. Files are compared by content, so a save of your own or a checkout that rewrote the same bytes is not reported. Everything is checked again when the app comes back to the front.
-- **Bottom panel:** tabs along the bottom of the window. **Console** has the script's stdout and stderr (stderr in red), plus a REPL line that evaluates in the selected frame while paused. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
+- **Bottom panel:** tabs along the bottom of the window. **Messages** has what anydebugqt itself has to say (settings, the language server, a file it could not open). Each **run tab** has one configuration's stdout and stderr (stderr in red) and, for a debug run, a REPL line that evaluates in the selected frame while paused; its icon says whether it is running, paused or done. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
 - **Light and dark:** View → Appearance → System, Light or Dark, saved between runs. System keeps the native style and follows the desktop as it changes; Light and Dark switch to Qt's Fusion style so the whole window honours the choice. The editor and the terminals follow too.
 - **Recent:** File → Open Recent lists the last ten projects and files. The last project is reopened at launch unless File → Reopen Last Project at Startup is off, or you closed it with File → Close Project.
-- **Fonts:** `~/.anydebug/settings.json` sets the font family and size for the app, the editor, and the terminals (the Console, Debugger Log and REPL line follow the terminal font). It is written with the defaults on first launch; View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
+- **Fonts:** `~/.anydebug/settings.json` sets the font family and size for the app, the editor, and the terminals (Messages, the run tabs, the Debugger Log and the REPL line follow the terminal font). It is written with the defaults on first launch; View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
 
   ```json
   {
@@ -94,7 +96,7 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 
 - **Tools interpreter:** `tools.python` in the same file is the Python that has debugpy and jedi-language-server (see Requirements). Saving a new one restarts the language server under it; the debugger uses it from the next run.
 
-  A file that doesn't parse is reported in the Console and left as it is; the fonts already in use stay.
+  A file that doesn't parse is reported in Messages and left as it is; the fonts already in use stay.
 
 ## Requirements
 
@@ -211,7 +213,7 @@ The script builds into `build-linux/` and stages a relocatable tree in `dist/any
 
 The script builds `build-mac/anydebugqt.app` and deploys Qt into it with the `macdeployqt` from the same Qt the app linked against. It removes the build's absolute rpath to that Qt and ad-hoc signs the bundle. A smoke test then runs `--check` from inside the bundle, with dyld logging on, and fails unless both Qt and the grammar corpus load from inside the bundle. `--install` copies the bundle to /Applications and registers it, and Finder shows it as AnyDebug. `--zip` and `--dmg` write to `dist/`. Run `./scripts/bundle-mac.sh --help` for the options.
 
-Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. The same goes for `tools.python`. Each run prints the interpreter it used to the console (`[anydebugqt] python: ...`), and the tools interpreter when it is a different one (`[anydebugqt] debugpy from: ...`). To use a different one, put its full path in the Python box.
+Python and debugpy are not in the bundle. Started from Finder or the Dock, the app does not inherit your shell's PATH. When PATH yields only Apple's `/usr/bin/python3`, it looks for `python3` in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.pyenv/shims` and `~/.local/bin`. The same goes for `tools.python`. Each run prints the interpreter it used to its run tab (`[anydebugqt] python: ...`), and the tools interpreter when it is a different one (`[anydebugqt] debugpy from: ...`). To use a different one, put its full path in the Python box.
 
 Licence texts for everything the binary carries go into `Contents/Resources`; see `THIRD_PARTY_NOTICES.md`.
 
@@ -221,7 +223,7 @@ Licence texts for everything the binary carries go into `Contents/Resources`; se
 ctest --test-dir build --output-on-failure
 ```
 
-There are 175 cases in one binary:
+There are 186 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
@@ -229,23 +231,26 @@ There are 175 cases in one binary:
 - The bottom panel: terminal tabs on real shells, venv activation, and Run in Terminal answering `input()`.
 - `settings.json`: defaults, fonts applied live, a broken file left alone.
 - Library code: Step Into staying in user code by default, and with Step Into Library Code on, a site-packages module opened read-only under the library bar, greyed in the Call Stack, kept out of the workspace and recents, and unlocked by Edit Anyway.
-- The tools interpreter: a project venv with neither debugpy nor jedi-language-server installed is debugged (in the Console and in a terminal tab) and gets completion and definitions from its own packages, with both tools running from `tools.python`.
+- The tools interpreter: a project venv with neither debugpy nor jedi-language-server installed is debugged (in its run tab and in a terminal tab) and gets completion and definitions from its own packages, with both tools running from `tools.python`.
 - Run configurations: `project.json` round trips, the Args box following the selection, Start running the selected configuration with another tab in front, a missing script, Debug from the tree, renames, and the Edit Configurations dialog.
 - A second project file: breakpoints in an imported file, and Step Into from the keyboard, the action and the toolbar button.
-- The toolbar: icons on every debug action, tooltips with the key, Start turning into Continue while paused.
+- The toolbar: icons on every debug action, tooltips with the key, Debug turning into Continue while paused.
+- Run and Debug side by side: a plain Run with no debugger loaded and stdin closed, a run and a paused debug run at once, the panes and the arrow following the selected run, a breakpoint set while two debug runs go reaching both, rerunning a configuration that is running, closing a running tab, Run in a terminal tab, and the plain-run process on its own (exit codes, stderr, Stop).
 - Find and Replace: anyeditqt's find bar cases (stepping and wrapping, the count, bad regexes, the toggles, seeding from the selection, Replace only on a real match, Replace All as one undo step, refreshing on edits, Esc), plus read-only tabs refused, the bar following the tab in front and a disk reload, its keys bound to the editor tabs and the bar only, and no two live actions sharing a key.
 - The Edit menu: Toggle Comment (block indent, uncomment, selection kept, column-0 ends, blank lines, markers by mode), Duplicate Line or Selection, Go to Line parsing and Back, undo as one step, read-only tabs refused, the clipboard entries never taking keys from other widgets and editing a focused line edit, and the new keys bound to the editor tabs only.
 - Files changed on disk: the watcher ignoring its own saves and same-content rewrites, following replace-by-rename and delete-then-recreate, and a recheck finding what no event reported; the window reloading a clean tab with its caret and breakpoints, Reload and Keep Mine on a modified one, a deleted file's tab, and a tab renamed in the tree.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
-The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `ANYDEBUG_TARGET_PYTHON` to test a different Python version. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring.
+The tests run offscreen. They need `python3` with debugpy and jedi-language-server on PATH, or `ANYDEBUG_PYTHON` set to an interpreter that has them. The tools-interpreter cases make their bare project venvs from the same one, or from `ANYDEBUG_TARGET_PYTHON` to test a different Python version. With `ANYDEBUG_SHOT=/tmp/shot`, the screenshot cases write the README's images; see `README-Claude-Sandbox.md`. `./build/anydebug_tests <substring>` runs only the cases whose names contain that substring, and `ANYDEBUG_TIMES=1` prints each case's time.
 
 ## How it is put together
 
 ```
 src/dapclient.*      DAP wire: Content-Length framing, seq -> callback map
-src/debugsession.*   one run: the debugpy process, the handshake, stops, stepping
-src/mainwindow.*     editor tabs and the docks; turns session signals into UI
+src/debugsession.*   one debug run: the debugpy process, the handshake, stops, stepping
+src/runprocess.*     one plain run: the interpreter on the script, no debugger
+src/runinstance.*    a run configuration's tab and whichever of the two runs it
+src/mainwindow.*     editor tabs and the docks; turns the runs' signals into UI
 src/project.*        a folder as the project: .anydebugqt/project.json and workspace.json
 src/projecttree.*    the Project tree, adapted from anyfileqt's navigation pane
 src/recents.*        File > Open Recent, in QSettings
@@ -281,7 +286,7 @@ The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMA
 
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
 - **Remote attach:** you can't yet attach to a debugpy already listening on another host or in a container. `DapClient` keeps its TCP transport for this.
-- **Multiple processes:** subprocesses are not debugged, and there is one session at a time.
+- **Subprocesses:** a debugged script's child processes are not debugged.
 - **Run configurations:** no `-m module` runs, environment variables or `~` expansion in arguments yet (Phase 7).
 - **Squiggles:** a problem tints its whole row; underlining the exact range needs an API in anyeditqt.
 - **More linting:** jedi reports syntax errors only. Undefined names and unused imports need a second server such as `ruff server`.

@@ -71,6 +71,9 @@ TEST(launchenv_restores_what_the_launcher_replaced) {
     CHECK(launchenv::restoreOuterEnvironment().isEmpty());  // once only
 }
 
+// Not on Windows: there an empty value removes the variable (_putenv("X=")),
+// so "set but empty" does not exist to keep. The launcher is Linux-only anyway.
+#ifndef Q_OS_WIN
 TEST(launchenv_an_empty_outer_value_stays_empty_not_unset) {
     EnvGuard g;
     qputenv("PYBENCHIDE_LAUNCHER", "1");
@@ -80,6 +83,7 @@ TEST(launchenv_an_empty_outer_value_stays_empty_not_unset) {
     CHECK(qEnvironmentVariableIsSet("LD_LIBRARY_PATH"));
     CHECK(qEnvironmentVariable("LD_LIBRARY_PATH").isEmpty());
 }
+#endif
 
 TEST(launchenv_without_the_launcher_nothing_changes) {
     EnvGuard g;

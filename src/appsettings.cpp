@@ -9,6 +9,8 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 
+#include "fsutil.h"
+
 namespace {
 
 QJsonObject specJson(const AppSettings::FontSpec &s) {
@@ -141,11 +143,7 @@ bool AppSettings::load(QString *error) {
                                                      {"terminal", specJson({})}}},
                                {"tools", QJsonObject{{"python", ""}}},
                                {"splash", true}};
-        QSaveFile f(path_);
-        if (f.open(QIODevice::WriteOnly)) {
-            f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-            f.commit();
-        }
+        fsutil::saveFileAtomically(path_, QJsonDocument(root).toJson(QJsonDocument::Indented));
         ui_ = editor_ = terminal_ = FontSpec{};
         toolsPython_.clear();
         toolsPythonRaw_.clear();
@@ -257,10 +255,10 @@ bool AppSettings::write(const Values &v, QString *error) {
     if (v.splash != splash() || !root.contains("splash")) root.insert("splash", v.splash);
 
     QDir().mkpath(QFileInfo(path_).absolutePath());
-    QSaveFile f(path_);
     const QByteArray out = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) {
-        if (error) *error = QStringLiteral("cannot write %1: %2").arg(shown, f.errorString());
+    QString why;
+    if (!fsutil::saveFileAtomically(path_, out, &why)) {
+        if (error) *error = QStringLiteral("cannot write %1: %2").arg(shown, why);
         return false;
     }
     return load(error);
@@ -318,9 +316,9 @@ bool AppSettings::setSplash(bool on, QString *error) {
                                 .arg(shown, QString::fromLatin1(value));
         return false;
     }
-    QSaveFile f(path_);
-    if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) {
-        if (error) *error = QStringLiteral("cannot write %1: %2").arg(shown, f.errorString());
+    QString why;
+    if (!fsutil::saveFileAtomically(path_, out, &why)) {
+        if (error) *error = QStringLiteral("cannot write %1: %2").arg(shown, why);
         return false;
     }
     splashSeconds_ = on ? kSplashSeconds : 0;

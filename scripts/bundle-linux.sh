@@ -409,6 +409,13 @@ cat > "${STAGE}/bin/${TARGET}" <<LAUNCH
 #!/usr/bin/env bash
 # Resolves through symlinks, so this still works from a link in ~/bin.
 HERE="\$(cd "\$(dirname "\$(readlink -f "\${BASH_SOURCE[0]}")")" && pwd)"
+# What the desktop had, before the three below replace it. pybenchide puts it
+# back once Qt is loaded, so the programs it starts (a PySide6 script, a
+# terminal, the language server) never load the bundled Qt. src/launchenv.h.
+export PYBENCHIDE_LAUNCHER=1
+for v in LD_LIBRARY_PATH QT_PLUGIN_PATH QT_QPA_PLATFORM; do
+    if [[ -n "\${!v+x}" ]]; then export "PYBENCHIDE_OUTER_\${v}=\${!v}"; fi
+done
 export LD_LIBRARY_PATH="\${HERE}/../lib\${LD_LIBRARY_PATH:+:\${LD_LIBRARY_PATH}}"
 export QT_PLUGIN_PATH="\${HERE}/../plugins"
 # Wayland where it works, X11 (XWayland on a Wayland desktop) where it does
@@ -531,6 +538,14 @@ EXPECT="modes:"
 # with a thin font set, and it buries the three lines that matter.
 grep -v "OpenType support missing" <<<"${CHECK}" | sed 's/^/    /'
 
+# The tree's own lib/ must not reach what pybenchide starts: a PySide6 script
+# would load the bundled Qt and fail on a symbol from its own version.
+if ! grep -q "^launcher env restored: LD_LIBRARY_PATH" <<<"${CHECK}"; then
+    die "the binary did not give the launcher's environment back"
+fi
+if grep "^child LD_LIBRARY_PATH:" <<<"${CHECK}" | grep -q "$(readlink -f "${STAGE}")/lib\|${STAGE}/bin/../lib"; then
+    die "a script started from the tree would inherit its LD_LIBRARY_PATH"
+fi
 if grep -q "^grammars: (none)" <<<"${CHECK}"; then
     die "the staged tree did not find its own grammars.json"
 fi

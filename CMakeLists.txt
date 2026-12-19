@@ -226,6 +226,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_editmenu.cpp
         tests/test_find.cpp
         tests/test_runs.cpp
+        tests/test_editormenu.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

@@ -123,6 +123,10 @@ QPalette darkPalette() {
     p.setColor(QPalette::Disabled, QPalette::ButtonText, disabled);
     p.setColor(QPalette::Disabled, QPalette::Highlight, QColor(0x3a, 0x3d, 0x41));
     p.setColor(QPalette::Disabled, QPalette::HighlightedText, disabled);
+    // Fusion etches disabled menu text with a 1 px shadow in Light, which is
+    // white unless set: on a dark menu every greyed entry (Cut with nothing
+    // selected) looked smeared. The window colour makes the etch vanish.
+    p.setColor(QPalette::Disabled, QPalette::Light, window);
     return p;
 }
 

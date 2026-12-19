@@ -132,8 +132,8 @@ TEST(step_into_library_code_opens_it_read_only_behind_the_bar) {
     CHECK(run.w->currentEditor() == lib);
     CHECK(run.w->libraryBar()->isVisible());
     CHECK(run.w->libraryBar()->findChild<QLabel *>("libraryBarText")->text().contains("libmod.py"));
-    // ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-library.png: paused in libmod.
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    // PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-library.png: paused in libmod.
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (!shot.isEmpty()) {
         pump(300);
         run.w->grab().save(shot + "-library.png");

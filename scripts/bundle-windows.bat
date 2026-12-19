@@ -1,12 +1,12 @@
 @echo off
 REM scripts\bundle-windows.bat
 REM
-REM Packages anydebugqt as a self-contained folder using windeployqt.
+REM Packages pybenchide as a self-contained folder using windeployqt.
 REM
 REM   scripts\bundle-windows.bat
 REM   scripts\bundle-windows.bat --qt C:\Qt\6.10.3\msvc2022_64 --zip
 REM
-REM anyeditqt's bundle-windows.bat, made for anydebugqt, with omegasshqt's
+REM anyeditqt's bundle-windows.bat, made for pybenchide, with omegasshqt's
 REM lineage behind both: every guard is there for the reason given beside it.
 REM The differences are the target, where the exe lands (the top of the build
 REM tree, not app\), where grammars.json comes from (the build's POST_BUILD
@@ -20,7 +20,7 @@ REM sets it. The build works and the deployment silently does not.
 REM
 REM WHAT IS NOT IN THE FOLDER: Python, debugpy and jedi-language-server. The
 REM app runs them from the tools interpreter (tools.python in
-REM %USERPROFILE%\.anydebug\settings.json) or the project's, as on the other
+REM %USERPROFILE%\.pybenchide\settings.json) or the project's, as on the other
 REM two platforms.
 REM
 REM   Qt          --qt <prefix>
@@ -35,15 +35,15 @@ REM on the build machine and fails on a clean one. One variable feeding both
 REM makes them agree by construction rather than by luck.
 REM
 REM Options:
-REM   --zip              also write dist\anydebugqt-<version>-windows-x64.zip
+REM   --zip              also write dist\pybenchide-<version>-windows-x64.zip
 REM                      and a matching .sha256
 REM   --build-dir <dir>  default build-win
 REM   --help
 REM
 REM LAYOUT, the same relation to the exe that grammarpath.cpp looks for:
 REM
-REM   anydebugqt\
-REM     anydebugqt.exe
+REM   pybenchide\
+REM     pybenchide.exe
 REM     Resources\grammars.json     applicationDirPath()/Resources
 REM     Resources\LICENSE, THIRD_PARTY_NOTICES.md, licenses\
 REM     platforms\, styles\, ...    windeployqt
@@ -57,8 +57,8 @@ pushd "%ROOT%"
 set "QTPREFIX="
 set "MAKEZIP=0"
 set "BUILD_DIR=build-win"
-set "TARGET=anydebugqt"
-set "STAGE=dist\anydebugqt"
+set "TARGET=pybenchide"
+set "STAGE=dist\pybenchide"
 
 REM --- options ---------------------------------------------------------------
 
@@ -85,7 +85,7 @@ REM Out of CMakeLists.txt, the same single source project(VERSION) and the other
 REM two scripts use, so the zip name says which release it is.
 
 set "VERSION="
-for /f "tokens=3" %%V in ('findstr /b /c:"project(anydebugqt VERSION" CMakeLists.txt') do set "VERSION=%%V"
+for /f "tokens=3" %%V in ('findstr /b /c:"project(pybenchide VERSION" CMakeLists.txt') do set "VERSION=%%V"
 if "%VERSION%"=="" (
     echo error: could not read the version out of CMakeLists.txt 1>&2
     goto fail
@@ -123,9 +123,9 @@ REM path to a file, and set /p reads it back. The pipes are inside the quoted
 REM string, where cmd leaves them alone.
 if not "%QTPREFIX%"=="" goto :qt_guessed
 if not exist "C:\Qt" goto :qt_guessed
-powershell -NoProfile -Command "$d = Get-ChildItem -Path 'C:\Qt' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^6\.\d+(\.\d+)*$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Get-ChildItem -Path $_.FullName -Directory -Filter 'msvc*_64' -ErrorAction SilentlyContinue } | Select-Object -First 1; if ($d) { $d.FullName }" > "%TEMP%\anydebug_qtprefix.txt"
-set /p QTPREFIX=<"%TEMP%\anydebug_qtprefix.txt"
-del "%TEMP%\anydebug_qtprefix.txt" >nul 2>nul
+powershell -NoProfile -Command "$d = Get-ChildItem -Path 'C:\Qt' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^6\.\d+(\.\d+)*$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Get-ChildItem -Path $_.FullName -Directory -Filter 'msvc*_64' -ErrorAction SilentlyContinue } | Select-Object -First 1; if ($d) { $d.FullName }" > "%TEMP%\pybenchide_qtprefix.txt"
+set /p QTPREFIX=<"%TEMP%\pybenchide_qtprefix.txt"
+del "%TEMP%\pybenchide_qtprefix.txt" >nul 2>nul
 if "%QTPREFIX%"=="" goto :qt_guessed
 echo ==^> guessed Qt at %QTPREFIX%
 echo     (pass --qt or set CMAKE_PREFIX_PATH to choose a different one)
@@ -180,10 +180,10 @@ REM copy under a new name -- fails every cmake call with "is different than the
 REM directory ... where CMakeCache.txt was created", naming somebody else's
 REM folder. Wipe it. CMake writes forward slashes into the cache.
 if exist "%BUILD_DIR%\CMakeCache.txt" (
-    findstr /b /c:"CMAKE_HOME_DIRECTORY:INTERNAL=" "%BUILD_DIR%\CMakeCache.txt" > "%TEMP%\anydebug_home.txt" 2>nul
+    findstr /b /c:"CMAKE_HOME_DIRECTORY:INTERNAL=" "%BUILD_DIR%\CMakeCache.txt" > "%TEMP%\pybenchide_home.txt" 2>nul
     set "CACHED_SRC="
-    for /f "tokens=2 delims==" %%V in ('type "%TEMP%\anydebug_home.txt"') do set "CACHED_SRC=%%V"
-    del "%TEMP%\anydebug_home.txt" >nul 2>nul
+    for /f "tokens=2 delims==" %%V in ('type "%TEMP%\pybenchide_home.txt"') do set "CACHED_SRC=%%V"
+    del "%TEMP%\pybenchide_home.txt" >nul 2>nul
     set "HERE_SRC=%CD:\=/%"
     if not "!CACHED_SRC!"=="" if /i not "!CACHED_SRC!"=="!HERE_SRC!" (
         echo ==^> %BUILD_DIR% was configured under a different path:
@@ -200,10 +200,10 @@ REM binary links one Qt while windeployqt below deploys another. Wiping is the
 REM only reliable answer -- CMake offers no way to un-cache a find_package
 REM result.
 if exist "%BUILD_DIR%\CMakeCache.txt" (
-    findstr /c:"Qt6_DIR:PATH=" "%BUILD_DIR%\CMakeCache.txt" > "%TEMP%\anydebug_qtdir.txt" 2>nul
+    findstr /c:"Qt6_DIR:PATH=" "%BUILD_DIR%\CMakeCache.txt" > "%TEMP%\pybenchide_qtdir.txt" 2>nul
     set "CACHED="
-    for /f "tokens=2 delims==" %%V in ('type "%TEMP%\anydebug_qtdir.txt"') do set "CACHED=%%V"
-    del "%TEMP%\anydebug_qtdir.txt" >nul 2>nul
+    for /f "tokens=2 delims==" %%V in ('type "%TEMP%\pybenchide_qtdir.txt"') do set "CACHED=%%V"
+    del "%TEMP%\pybenchide_qtdir.txt" >nul 2>nul
     if not "!CACHED!"=="" (
         echo !CACHED! | findstr /i /c:"%QTPREFIX:\=/%" >nul
         if errorlevel 1 (
@@ -219,7 +219,7 @@ if exist "%BUILD_DIR%\CMakeCache.txt" (
 echo ==^> building
 REM Every option explicitly: option() honours an existing cache entry, so a
 REM build directory configured with tests on would keep building them.
-cmake -S . -B "%BUILD_DIR%" -DCMAKE_PREFIX_PATH="%QTPREFIX%" -DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=OFF
+cmake -S . -B "%BUILD_DIR%" -DCMAKE_PREFIX_PATH="%QTPREFIX%" -DCMAKE_BUILD_TYPE=Release -DPYBENCHIDE_BUILD_TESTS=OFF
 if errorlevel 1 goto fail
 
 cmake --build "%BUILD_DIR%" --config Release --target %TARGET%
@@ -361,7 +361,7 @@ for %%F in (VCRUNTIME140.dll VCRUNTIME140_1.dll MSVCP140.dll) do (
     if not exist "%STAGE%\%%F" (
         echo error: %%F missing; the package dies at launch on a machine 1>&2
         echo        without the VS 2022 redistributable, with a missing-DLL
-        echo        dialog that says nothing about Qt or about anydebugqt.
+        echo        dialog that says nothing about Qt or about pybenchide.
         goto fail
     )
 )
@@ -382,13 +382,13 @@ if errorlevel 1 (
 
 REM --- smoke test ------------------------------------------------------------
 REM
-REM anydebugqt --check: load the corpus, print, exit, no event loop. It gets
-REM NO grammar argument and ANYDEBUGQT_GRAMMARS is cleared, on purpose: this is
+REM pybenchide --check: load the corpus, print, exit, no event loop. It gets
+REM NO grammar argument and PYBENCHIDEQT_GRAMMARS is cleared, on purpose: this is
 REM the only run that proves the staged folder finds its own corpus through
 REM applicationDirPath(). QT_QPA_PLATFORM is not set -- windows is the only
 REM platform plugin here and it works without a session.
 REM
-REM anydebugqt.exe is a GUI-subsystem binary. Its output exists only when
+REM pybenchide.exe is a GUI-subsystem binary. Its output exists only when
 REM redirected, and cmd waits for it only because this is a batch file.
 REM
 REM FOUND IS NOT ENOUGH: grammarpath.cpp falls back to the copy in the fetched
@@ -396,26 +396,26 @@ REM anyeditqt sources, which exists only on the build machine, so the path it
 REM reports is checked to be inside the staged folder.
 
 echo ==^> smoke test: running the staged exe with no grammar argument
-set "ANYDEBUGQT_GRAMMARS="
-"%STAGE%\%TARGET%.exe" --check > "%TEMP%\anydebug-check.txt" 2>&1
-type "%TEMP%\anydebug-check.txt"
-findstr /c:"grammars: (none)" "%TEMP%\anydebug-check.txt" >nul
+set "PYBENCHIDEQT_GRAMMARS="
+"%STAGE%\%TARGET%.exe" --check > "%TEMP%\pybenchide-check.txt" 2>&1
+type "%TEMP%\pybenchide-check.txt"
+findstr /c:"grammars: (none)" "%TEMP%\pybenchide-check.txt" >nul
 if not errorlevel 1 (
     echo error: the staged folder did not find its own grammars.json 1>&2
     goto fail
 )
-findstr /c:"modes:" "%TEMP%\anydebug-check.txt" >nul
+findstr /c:"modes:" "%TEMP%\pybenchide-check.txt" >nul
 if errorlevel 1 (
     echo error: the staged folder ran but did not report "modes:"; see above 1>&2
     goto fail
 )
-powershell -NoProfile -Command "$l = Select-String -Path (Join-Path $env:TEMP 'anydebug-check.txt') -Pattern '^grammars: (.*)$' | Select-Object -First 1; if (-not $l) { exit 1 }; $g = [IO.Path]::GetFullPath($l.Matches[0].Groups[1].Value); $s = [IO.Path]::GetFullPath('%STAGE%') + '\'; if ($g.StartsWith($s, [StringComparison]::OrdinalIgnoreCase)) { exit 0 } else { Write-Host ('    loaded ' + $g); exit 1 }"
+powershell -NoProfile -Command "$l = Select-String -Path (Join-Path $env:TEMP 'pybenchide-check.txt') -Pattern '^grammars: (.*)$' | Select-Object -First 1; if (-not $l) { exit 1 }; $g = [IO.Path]::GetFullPath($l.Matches[0].Groups[1].Value); $s = [IO.Path]::GetFullPath('%STAGE%') + '\'; if ($g.StartsWith($s, [StringComparison]::OrdinalIgnoreCase)) { exit 0 } else { Write-Host ('    loaded ' + $g); exit 1 }"
 if errorlevel 1 (
     echo error: the staged folder loaded a grammars.json from outside itself; 1>&2
     echo        it would ship without syntax colouring.
     goto fail
 )
-del "%TEMP%\anydebug-check.txt" >nul 2>nul
+del "%TEMP%\pybenchide-check.txt" >nul 2>nul
 
 echo ==^> platform plugin, Qt DLLs, MSVC runtime, licences and corpus present,
 echo     one Qt throughout, and the staged folder finds its own corpus
@@ -436,10 +436,10 @@ REM   can close the block early. A goto costs nothing and removes the class.
 
 if not "%MAKEZIP%"=="1" goto :skipzip
 
-set "ZIP=dist\anydebugqt-%VERSION%-windows-x64.zip"
+set "ZIP=dist\pybenchide-%VERSION%-windows-x64.zip"
 echo ==^> writing %ZIP%
 if exist "%ZIP%" del /q "%ZIP%"
-powershell -NoProfile -Command "Compress-Archive -Path 'dist\anydebugqt' -DestinationPath '%ZIP%' -Force"
+powershell -NoProfile -Command "Compress-Archive -Path 'dist\pybenchide' -DestinationPath '%ZIP%' -Force"
 if errorlevel 1 goto fail
 if not exist "%ZIP%" (
     echo error: Compress-Archive reported success but wrote no %ZIP% 1>&2
@@ -462,7 +462,7 @@ popd
 exit /b 0
 
 :usage
-echo Packages anydebugqt as a self-contained folder using windeployqt.
+echo Packages pybenchide as a self-contained folder using windeployqt.
 echo.
 echo   scripts\bundle-windows.bat [--qt ^<prefix^>] [--zip] [--build-dir ^<dir^>]
 echo.

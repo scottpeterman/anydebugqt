@@ -60,7 +60,7 @@ void DapClient::deviceClosed(const QString &why) {
 
 void DapClient::disconnectFromAdapter() {
     if (device_) {
-        deviceClosed(QStringLiteral("closed by anydebugqt"));
+        deviceClosed(QStringLiteral("closed by pybenchide"));
         return;
     }
     if (socket_.state() == QAbstractSocket::UnconnectedState) return;
@@ -180,7 +180,7 @@ void DapClient::handleMessage(const QJsonObject &msg) {
         // registered handler, or refused.
         const QString command = msg.value("command").toString();
         QJsonObject body;
-        QString message = QStringLiteral("not supported by anydebugqt");
+        QString message = QStringLiteral("not supported by pybenchide");
         bool ok = false;
         if (const ReverseHandler h = reverse_.value(command)) {
             message.clear();

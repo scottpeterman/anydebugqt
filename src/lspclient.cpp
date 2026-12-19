@@ -111,7 +111,7 @@ void LspClient::start(const QString &python, const QString &rootDir,
     };
     QJsonObject params{
         {"processId", static_cast<qint64>(QCoreApplication::applicationPid())},
-        {"clientInfo", QJsonObject{{"name", "anydebugqt"}}},
+        {"clientInfo", QJsonObject{{"name", "pybenchide"}}},
         {"rootUri", uriForPath(rootDir)},
         {"workspaceFolders",
          QJsonArray{QJsonObject{{"uri", uriForPath(rootDir)}, {"name", QDir(rootDir).dirName()}}}},
@@ -194,7 +194,7 @@ void LspClient::onReadyRead() {
         QString err;
         if (!DapClient::takeMessage(buffer_, &body, &err)) {
             if (!err.isEmpty()) {
-                Q_EMIT logMessage(tr("[anydebugqt] bad message from the language server: %1\n")
+                Q_EMIT logMessage(tr("[pybenchide] bad message from the language server: %1\n")
                                       .arg(err));
                 buffer_.clear();
             }

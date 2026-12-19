@@ -114,7 +114,7 @@ QByteArray literalBackslashes(const QByteArray &in) {
 }  // namespace
 
 AppSettings::AppSettings(QObject *parent) : QObject(parent) {
-    const QString env = qEnvironmentVariable("ANYDEBUG_SETTINGS");
+    const QString env = qEnvironmentVariable("PYBENCHIDE_SETTINGS");
     path_ = env.isEmpty() ? defaultPath() : QFileInfo(env).absoluteFilePath();
     // Editors save in bursts (truncate then write, or write a temporary file
     // and rename it over), so one change can arrive as several events.
@@ -126,7 +126,7 @@ AppSettings::AppSettings(QObject *parent) : QObject(parent) {
 }
 
 QString AppSettings::defaultPath() {
-    return QDir::homePath() + QStringLiteral("/.anydebug/settings.json");
+    return QDir::homePath() + QStringLiteral("/.pybenchide/settings.json");
 }
 
 bool AppSettings::load(QString *error) {
@@ -138,7 +138,8 @@ bool AppSettings::load(QString *error) {
         const QJsonObject root{{"fonts", QJsonObject{{"ui", specJson({})},
                                                      {"editor", specJson({})},
                                                      {"terminal", specJson({})}}},
-                               {"tools", QJsonObject{{"python", ""}}}};
+                               {"tools", QJsonObject{{"python", ""}}},
+                               {"splash", true}};
         QSaveFile f(path_);
         if (f.open(QIODevice::WriteOnly)) {
             f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -146,6 +147,7 @@ bool AppSettings::load(QString *error) {
         }
         ui_ = editor_ = terminal_ = FontSpec{};
         toolsPython_.clear();
+        splashSeconds_ = kSplashSeconds;
         watch();
         return true;
     }
@@ -181,10 +183,28 @@ bool AppSettings::load(QString *error) {
         if (error) *error = QDir::toNativeSeparators(path_) + ": " + err;
         return false;
     }
+    // Missing (a file from before 0.4.0) is on. true or false, or seconds
+    // from 0 (off) to 30; anything else is an error.
+    const QJsonValue splash = doc.object().value("splash");
+    double seconds = kSplashSeconds;
+    if (splash.isBool()) {
+        seconds = splash.toBool() ? kSplashSeconds : 0;
+    } else if (splash.isDouble()) {
+        seconds = splash.toDouble();
+        if (seconds < 0 || seconds > 30) {
+            if (error) *error = QDir::toNativeSeparators(path_) + ": splash seconds must be 0 to 30";
+            return false;
+        }
+    } else if (!splash.isUndefined() && !splash.isNull()) {
+        if (error)
+            *error = QDir::toNativeSeparators(path_) + ": splash is not true, false or seconds";
+        return false;
+    }
     ui_ = ui;
     editor_ = editor;
     terminal_ = terminal;
     toolsPython_ = tools;
+    splashSeconds_ = seconds;
     return true;
 }
 

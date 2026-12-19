@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # scripts/bundle-linux.sh
 #
-# Packages anydebugqt as a relocatable directory, then a tarball.
+# Packages pybenchide as a relocatable directory, then a tarball.
 #
-#   ./scripts/bundle-linux.sh                       # -> dist/anydebugqt-<ver>-linux-x86_64.tar.gz
+#   ./scripts/bundle-linux.sh                       # -> dist/pybenchide-<ver>-linux-x86_64.tar.gz
 #   ./scripts/bundle-linux.sh --install             # and install it for this user
-#   ./scripts/bundle-linux.sh --install --tools     # and set up ~/.anydebug/tools
+#   ./scripts/bundle-linux.sh --install --tools     # and set up ~/.pybenchide/tools
 #   ./scripts/bundle-linux.sh --qt ~/Qt/6.10.3/gcc_64
 #   ./scripts/bundle-linux.sh --no-tar              # leave the tree, skip the archive
 #
-# anyeditqt's bundle-linux.sh, made for anydebugqt: every guard is there for
+# anyeditqt's bundle-linux.sh, made for pybenchide: every guard is there for
 # the reason given in its comments, kept here. The differences are the target,
 # the grammar corpus (copied beside the binary by the build's POST_BUILD, as on
 # the Mac), a desktop entry written here (there is no icon set yet), and the
@@ -20,7 +20,7 @@
 #   sudo apt install build-essential cmake git qt6-base-dev qt6-wayland libgl-dev python3-venv
 #
 # WHAT IS NOT IN THE TREE: Python, debugpy and jedi-language-server. The app
-# runs them from the tools interpreter (tools.python in ~/.anydebug/settings.json)
+# runs them from the tools interpreter (tools.python in ~/.pybenchide/settings.json)
 # or the project's. --tools makes the tools venv; nothing ships them.
 #
 # WHICH Qt, and it is echoed before the build. A machine with both a
@@ -37,8 +37,8 @@
 # NOT AN APPIMAGE, as in anyeditqt: a directory somebody untars anywhere and
 # runs, with a launcher that sets LD_LIBRARY_PATH and QT_PLUGIN_PATH.
 #
-#   anydebugqt/
-#     bin/anydebugqt            launcher; bin/anydebugqt.bin is the binary
+#   pybenchide/
+#     bin/pybenchide            launcher; bin/pybenchide.bin is the binary
 #     bin/Resources/grammars.json   found via applicationDirPath()/Resources
 #     lib/                      Qt and ICU
 #     plugins/                  Qt's platform plugin and friends
@@ -54,7 +54,7 @@ INSTALL=0
 TOOLS=0
 BUILD_DIR="build-linux"
 QTPREFIX="${CMAKE_PREFIX_PATH:-}"
-TARGET="anydebugqt"
+TARGET="pybenchide"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -120,10 +120,10 @@ if [[ -n "${QTPREFIX}" ]]; then
      not ~/Qt and not the lib/cmake/Qt6 inside it."
 fi
 
-VERSION="$(sed -n 's/^project(anydebugqt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+VERSION="$(sed -n 's/^project(pybenchide VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
 [[ -n "${VERSION}" ]] || die "could not read the version out of CMakeLists.txt"
 ARCH="$(uname -m)"
-STAGE="dist/anydebugqt"
+STAGE="dist/pybenchide"
 
 # THE TREE HAS TO MATCH THE SCRIPT, checked before minutes of building.
 MISSING=()
@@ -186,7 +186,7 @@ say "building ${VERSION} into ${BUILD_DIR}"
 # no effect on a build directory that already exists -- a tree carried forward
 # from before widget/ had sources keeps BUILD_WIDGET:BOOL=OFF forever and the
 # app target simply never appears. A -D on the command line overwrites it.
-CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=OFF)
+CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DPYBENCHIDE_BUILD_TESTS=OFF)
 [[ -n "${QTPREFIX}" ]] && CMAKE_ARGS+=("-DCMAKE_PREFIX_PATH=${QTPREFIX}")
 
 # Configure fetches anyeditqt, anytermqt, PCRE2, nlohmann/json and utf8proc
@@ -348,7 +348,7 @@ done
 # the bundle's own libraries and cp is asked to copy a file onto itself:
 #
 #   cp: '.../plugins/platforms/../../lib/libQt6Gui.so.6' and
-#       'dist/anydebugqt/lib/libQt6Gui.so.6' are the same file
+#       'dist/pybenchide/lib/libQt6Gui.so.6' are the same file
 #
 # A distribution Qt has no RUNPATH on its plugins at all, so the same loop reads
 # from the system and works. The bug is invisible on a distro Qt and certain on
@@ -377,18 +377,18 @@ done
 
 say "staging the desktop entry"
 mkdir -p "${STAGE}/share/applications"
-cat > "${STAGE}/share/applications/anydebugqt.desktop" <<DESKTOP
+cat > "${STAGE}/share/applications/pybenchide.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=AnyDebug
+Name=PyBenchIDE
 GenericName=Python Debugger
 Comment=Debug Python with debugpy
-Exec=anydebugqt %F
+Exec=pybenchide %F
 Icon=applications-development
 Terminal=false
 Categories=Development;Debugger;IDE;Qt;
 MimeType=text/x-python;text/x-python3;inode/directory;
-StartupWMClass=anydebugqt
+StartupWMClass=pybenchide
 DESKTOP
 
 # --- launcher --------------------------------------------------------------
@@ -429,27 +429,27 @@ cat > "${STAGE}/install.sh" <<'INSTALL'
 # entry. The tree itself stays where it is; move it, then run this again.
 #
 #   ./install.sh            the link and the menu entry
-#   ./install.sh --tools    and ~/.anydebug/tools, a venv with debugpy and
+#   ./install.sh --tools    and ~/.pybenchide/tools, a venv with debugpy and
 #                           jedi-language-server, set as tools.python
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "${APPS}" "${HOME}/.local/bin"
 
-ln -sf "${HERE}/bin/anydebugqt" "${HOME}/.local/bin/anydebugqt"
-if [[ -f "${HERE}/share/applications/anydebugqt.desktop" ]]; then
-    sed "s|^Exec=anydebugqt |Exec=${HERE}/bin/anydebugqt |" \
-        "${HERE}/share/applications/anydebugqt.desktop" > "${APPS}/anydebugqt.desktop"
+ln -sf "${HERE}/bin/pybenchide" "${HOME}/.local/bin/pybenchide"
+if [[ -f "${HERE}/share/applications/pybenchide.desktop" ]]; then
+    sed "s|^Exec=pybenchide |Exec=${HERE}/bin/pybenchide |" \
+        "${HERE}/share/applications/pybenchide.desktop" > "${APPS}/pybenchide.desktop"
 fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APPS}" || true
 
 echo "installed:"
-echo "    ${HOME}/.local/bin/anydebugqt"
-echo "    ${APPS}/anydebugqt.desktop"
+echo "    ${HOME}/.local/bin/pybenchide"
+echo "    ${APPS}/pybenchide.desktop"
 
 if [[ "${1:-}" == "--tools" ]]; then
-    TOOLS="${HOME}/.anydebug/tools"
-    SETTINGS="${ANYDEBUG_SETTINGS:-${HOME}/.anydebug/settings.json}"
+    TOOLS="${HOME}/.pybenchide/tools"
+    SETTINGS="${PYBENCHIDE_SETTINGS:-${HOME}/.pybenchide/settings.json}"
     # Debian and Ubuntu split ensurepip out of Python: without python3-venv,
     # `python3 -m venv` still exists but leaves a venv with no pip in it.
     # Asked first, so that half-made venv is never created.
@@ -523,9 +523,9 @@ ls "${STAGE}/lib" | grep -q '^libQt6Network' || die "libQt6Network is not in the
 # The binary is given NO grammar argument on purpose: this is the only run that
 # proves the shipped tree can find its own corpus through applicationDirPath().
 # Passing the path would test nothing that matters here.
-# anydebugqt --check: load the corpus, report, exit, no event loop.
+# pybenchide --check: load the corpus, report, exit, no event loop.
 say "smoke test: running the staged binary without telling it where the corpus is"
-CHECK="$(env -u ANYDEBUGQT_GRAMMARS QT_QPA_PLATFORM=offscreen timeout 30 "${STAGE}/bin/${TARGET}" --check 2>&1 || true)"
+CHECK="$(env -u PYBENCHIDEQT_GRAMMARS QT_QPA_PLATFORM=offscreen timeout 30 "${STAGE}/bin/${TARGET}" --check 2>&1 || true)"
 EXPECT="modes:"
 # Font-fallback chatter from the offscreen plugin is noise on a build machine
 # with a thin font set, and it buries the three lines that matter.
@@ -578,13 +578,13 @@ say "Qt looks for plugins only inside the tree"
 # --- archive ---------------------------------------------------------------
 
 if [[ "${MAKE_TAR}" -eq 1 ]]; then
-    TARBALL="dist/anydebugqt-${VERSION}-linux-${ARCH}.tar.gz"
+    TARBALL="dist/pybenchide-${VERSION}-linux-${ARCH}.tar.gz"
     say "writing ${TARBALL}"
-    tar -czf "${TARBALL}" -C dist anydebugqt
+    tar -czf "${TARBALL}" -C dist pybenchide
     ls -lh "${TARBALL}"
     # Beside the archive, named after it, with a BARE FILENAME inside so
     # `sha256sum -c` works wherever the two are downloaded to. A checksum file
-    # carrying "dist/anydebugqt-..." verifies only on the machine that built it.
+    # carrying "dist/pybenchide-..." verifies only on the machine that built it.
     ( cd dist && sha256sum "$(basename "${TARBALL}")" > "$(basename "${TARBALL}").sha256" )
     cat "${TARBALL}.sha256"
 fi

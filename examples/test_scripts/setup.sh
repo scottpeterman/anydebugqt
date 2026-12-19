@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes ./venv with the packages in requirements.txt. anydebugqt picks up a
+# Makes ./venv with the packages in requirements.txt. pybenchide picks up a
 # venv/ in the project root by itself as the interpreter for runs.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

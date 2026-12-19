@@ -310,11 +310,11 @@ TEST(editor_menu_without_a_project_runs_the_file_by_path) {
     CHECK(r && r->console->toPlainText().contains("peer1"));
 }
 
-// ANYDEBUG_SHOT=/tmp/shot, under Xvfb with QT_QPA_PLATFORM=xcb, writes
+// PYBENCHIDE_SHOT=/tmp/shot, under Xvfb with QT_QPA_PLATFORM=xcb, writes
 // /tmp/shot-editor-menu.png: the menu open on a name, paused, in the dark
 // appearance. It grabs the screen, since the menu is its own window.
 TEST(editor_menu_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty() || QGuiApplication::platformName() != QLatin1String("xcb")) return;
     Win win;
     if (!win.ok) return;

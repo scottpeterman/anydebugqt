@@ -2,7 +2,7 @@
 //
 // One binary for all suites: a real QApplication on the offscreen platform,
 // and settings redirected to a throwaway directory so a test run never reads
-// or writes the user's ~/.config/anydebugqt.
+// or writes the user's ~/.config/pybenchide.
 #include <QApplication>
 #include <QDir>
 #include <QSettings>
@@ -15,8 +15,8 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QTemporaryDir config;
     qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
-    // ~/.anydebug/settings.json is the user's own; the tests get their own.
-    qputenv("ANYDEBUG_SETTINGS", (config.path() + "/anydebug/settings.json").toUtf8());
+    // ~/.pybenchide/settings.json is the user's own; the tests get their own.
+    qputenv("PYBENCHIDE_SETTINGS", (config.path() + "/pybenchide/settings.json").toUtf8());
     // The freedesktop trash lives under XDG_DATA_HOME; the tree's Delete
     // tests move files there.
     // It has to exist: Qt does not create a missing parent for Trash/, and

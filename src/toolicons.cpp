@@ -164,7 +164,7 @@ public:
     QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state,
                          qreal scale) override {
         const QSize px = size * scale;
-        const QString key = QStringLiteral("anydebug-icon-%1-%2-%3-%4x%5")
+        const QString key = QStringLiteral("pybenchide-icon-%1-%2-%3-%4x%5")
                                 .arg(int(kind_))
                                 .arg(dark_)
                                 .arg(int(mode))
@@ -183,7 +183,7 @@ public:
         return pm;
     }
     QIconEngine *clone() const override { return new Engine(kind_, dark_); }
-    QString key() const override { return QStringLiteral("anydebug-toolicons"); }
+    QString key() const override { return QStringLiteral("pybenchide-toolicons"); }
 
 private:
     Kind kind_;

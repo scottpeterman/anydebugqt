@@ -1,4 +1,4 @@
-# anydebugqt/.github/workflows/build.yml
+# pybenchide/.github/workflows/build.yml
 #
 # Build, test and package on Linux, macOS and Windows on every push to main and
 # every pull request; publish a GitHub release when a v* tag is pushed. Same
@@ -11,15 +11,15 @@
 #   macOS    cmake + ctest, then scripts/bundle-mac.sh --zip       -> zip
 #   Windows  Ninja + ctest, then scripts\bundle-windows.bat --zip  -> zip
 #
-# Every bundle script smoke-tests its own package with `anydebugqt --check`
+# Every bundle script smoke-tests its own package with `pybenchide --check`
 # and refuses to package without LICENSE, THIRD_PARTY_NOTICES.md and licenses/.
 #
 # The session, language and tools tests drive a real debugpy and a real
 # jedi-language-server, so the runner gets a Python with both installed and
-# the tests are pointed at it with ANYDEBUG_PYTHON (tests/testutil.h; without
+# the tests are pointed at it with PYBENCHIDE_PYTHON (tests/testutil.h; without
 # it they run python3, which a Windows runner may not have). Nothing is
 # shipped with the package: the app finds them through the tools interpreter
-# in ~/.anydebug/settings.json at run time.
+# in ~/.pybenchide/settings.json at run time.
 #
 # To release: bump project(VERSION) in CMakeLists.txt, commit, tag vX.Y.Z on
 # that commit, and push both together so only the tag's run builds:
@@ -64,7 +64,7 @@ jobs:
             fi
           fi
           if [ "${{ github.ref_type }}" = "tag" ]; then
-            version="$(sed -n 's/^project(anydebugqt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+            version="$(sed -n 's/^project(pybenchide VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
             if [ "v${version}" != "${{ github.ref_name }}" ]; then
               echo "::error::tag ${{ github.ref_name }} does not match project(VERSION ${version}) in CMakeLists.txt"
               exit 1
@@ -126,7 +126,7 @@ jobs:
           "$PY" -m pip install --upgrade pip
           "$PY" -m pip install debugpy jedi-language-server
           "$PY" -c "import debugpy, jedi_language_server, sys; print(sys.executable, 'debugpy', debugpy.__version__)"
-          echo "ANYDEBUG_PYTHON=$PY" >> "$GITHUB_ENV"
+          echo "PYBENCHIDE_PYTHON=$PY" >> "$GITHUB_ENV"
 
       # --- Linux and macOS --------------------------------------------------
       # Tests in their own build directory: the bundle scripts build Release
@@ -136,7 +136,7 @@ jobs:
       - name: Build and test (Linux, macOS)
         if: runner.os != 'Windows'
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=ON "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPYBENCHIDE_BUILD_TESTS=ON "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
           cmake --build build --parallel
           ctest --test-dir build --verbose
 
@@ -163,7 +163,7 @@ jobs:
         env:
           QT_QPA_FONTDIR: C:\Windows\Fonts
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANYDEBUG_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH=%QT_ROOT_DIR%
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPYBENCHIDE_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH=%QT_ROOT_DIR%
           if errorlevel 1 exit /b 1
           cmake --build build --parallel
           if errorlevel 1 exit /b 1
@@ -188,7 +188,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
-          name: AnyDebug-${{ runner.os }}
+          name: PyBenchIDE-${{ runner.os }}
           path: |
             dist/*.tar.gz
             dist/*.zip

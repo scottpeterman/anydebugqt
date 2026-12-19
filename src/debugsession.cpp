@@ -230,7 +230,7 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     // know. internalConsole: output comes back as output events, and stdin is
     // not connected, so input() gets EOF instead of blocking.
     launchArgs_ = QJsonObject{
-        {"name", "anydebugqt"},
+        {"name", "pybenchide"},
         {"type", "python"},
         {"request", "launch"},
         {"program", fi.absoluteFilePath()},
@@ -271,11 +271,11 @@ bool DebugSession::start(const QString &script, const QStringList &args,
     setState(State::Starting);
     // Said every run: "which python did it use" is the first question when
     // debugpy is missing, and on a Mac the answer is not the obvious one.
-    Q_EMIT output(tr("[anydebugqt] python: %1\n").arg(interpreter), false);
+    Q_EMIT output(tr("[pybenchide] python: %1\n").arg(interpreter), false);
     if (adapterPython != interpreter)
-        Q_EMIT output(tr("[anydebugqt] debugpy from: %1\n").arg(adapterPython), false);
+        Q_EMIT output(tr("[pybenchide] debugpy from: %1\n").arg(adapterPython), false);
     if (!debugpyLogDir_.isEmpty())
-        Q_EMIT output(tr("[anydebugqt] debugpy logs: %1\n").arg(debugpyLogDir_), false);
+        Q_EMIT output(tr("[pybenchide] debugpy logs: %1\n").arg(debugpyLogDir_), false);
     process_.start();
     return true;
 }
@@ -286,8 +286,8 @@ void DebugSession::onAdapterStarted() {
     // written now and read whenever the adapter's Python gets to it, so a
     // slow interpreter start is no race at all.
     client_.useDevice(&process_);
-    const QJsonObject init{{"clientID", "anydebugqt"},
-                           {"clientName", "anydebugqt"},
+    const QJsonObject init{{"clientID", "pybenchide"},
+                           {"clientName", "pybenchide"},
                            {"adapterID", "debugpy"},
                            {"pathFormat", "path"},
                            {"linesStartAt1", true},

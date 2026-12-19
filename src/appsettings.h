@@ -1,6 +1,6 @@
 // src/appsettings.h
 //
-// App-wide settings in ~/.anydebug/settings.json: the three fonts, for the
+// App-wide settings in ~/.pybenchide/settings.json: the three fonts, for the
 // app's own widgets, the editor, and the terminals and console; and the
 // tools interpreter.
 //
@@ -31,7 +31,7 @@
 // settings in force stay in force. Machine-local state (window layout,
 // recents) stays in QSettings; this file is for what a person edits.
 //
-// ANYDEBUG_SETTINGS overrides the path, which is how the tests keep away
+// PYBENCHIDE_SETTINGS overrides the path, which is how the tests keep away
 // from the real one.
 #pragma once
 
@@ -65,6 +65,12 @@ public:
     FontSpec terminalFontSpec() const { return terminal_; }
     // tools.python as written, with a leading ~/ expanded. Empty: unset.
     QString toolsPython() const { return toolsPython_; }
+    // "splash": the launch splash. true (the default) shows it for
+    // kSplashSeconds, false turns it off, and a number is how many seconds
+    // it stays up at the least.
+    static constexpr double kSplashSeconds = 4.0;
+    bool splash() const { return splashSeconds_ > 0; }
+    double splashSeconds() const { return splashSeconds_; }
 
     // The spec applied to a base font: `base` with the family and size
     // replaced where the spec gives them.
@@ -85,6 +91,7 @@ private:
     FontSpec editor_;
     FontSpec terminal_;
     QString toolsPython_;
+    double splashSeconds_ = kSplashSeconds;
     QFileSystemWatcher watcher_;
     QTimer debounce_;
 };

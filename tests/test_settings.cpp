@@ -1,9 +1,9 @@
 // tests/test_settings.cpp
 //
-// ~/.anydebug/settings.json: written with the defaults when missing, its
+// ~/.pybenchide/settings.json: written with the defaults when missing, its
 // fonts applied at start and again when the file changes, and a broken file
 // reported without being overwritten. Each case gets its own file through
-// ANYDEBUG_SETTINGS.
+// PYBENCHIDE_SETTINGS.
 #include <QApplication>
 #include <QFile>
 #include <QLineEdit>
@@ -21,12 +21,12 @@ namespace {
 // the app font and the path back afterwards.
 struct SettingsFile {
     QTemporaryDir dir;
-    QString path = dir.filePath("anydebug/settings.json");
-    QByteArray oldEnv = qgetenv("ANYDEBUG_SETTINGS");
+    QString path = dir.filePath("pybenchide/settings.json");
+    QByteArray oldEnv = qgetenv("PYBENCHIDE_SETTINGS");
     QFont oldFont = QApplication::font();
-    SettingsFile() { qputenv("ANYDEBUG_SETTINGS", path.toUtf8()); }
+    SettingsFile() { qputenv("PYBENCHIDE_SETTINGS", path.toUtf8()); }
     ~SettingsFile() {
-        qputenv("ANYDEBUG_SETTINGS", oldEnv);
+        qputenv("PYBENCHIDE_SETTINGS", oldEnv);
         QApplication::setFont(oldFont);
     }
     void write(const QByteArray &json) {

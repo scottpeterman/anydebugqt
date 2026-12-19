@@ -57,8 +57,8 @@
 #include "toolicons.h"
 #include "terminaltab.h"
 
-#ifndef ANYDEBUG_VERSION
-#define ANYDEBUG_VERSION "dev"
+#ifndef PYBENCHIDE_VERSION
+#define PYBENCHIDE_VERSION "dev"
 #endif
 
 using acedqt::EditorWidget;
@@ -97,7 +97,7 @@ bool hasBreakpointAt(const EditorWidget *ed, int row) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-    setObjectName("anydebugqt");
+    setObjectName("pybenchide");
     resize(1280, 820);
 
     grammar_ = std::make_unique<aced::Grammar>();
@@ -218,14 +218,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         statusBar()->showMessage(tr("Settings reloaded"), 4000);
     });
     connect(&settings_, &AppSettings::loadFailed, this, [this](const QString &m) {
-        appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(m), true);
+        appendConsole(tr("[pybenchide] settings not applied: %1\n").arg(m), true);
         statusBar()->showMessage(tr("settings.json not applied; see the Console"), 8000);
     });
 
     buildActions();
     buildDocks();
     if (!settingsOk)
-        appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(settingsError), true);
+        appendConsole(tr("[pybenchide] settings not applied: %1\n").arg(settingsError), true);
 
     assist_ = new CodeAssist(&lang_, [this] { return session(); },
                              [this] { return currentFrameId_; }, this);
@@ -237,7 +237,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(&lang_, &LanguageService::stateChanged, this, [this](LspClient::State s) {
         updateLanguageStatus();
         if (s == LspClient::State::Failed && !lang_.client()->lastError().isEmpty())
-            appendConsole(tr("[anydebugqt] language server: %1\n").arg(lang_.client()->lastError()),
+            appendConsole(tr("[pybenchide] language server: %1\n").arg(lang_.client()->lastError()),
                           true);
     });
     diagTimer_.setSingleShot(true);
@@ -477,7 +477,7 @@ void MainWindow::buildActions() {
     QAction *openSettings = view->addAction(tr("Open &Settings File"), this,
                                             [this] { openPath(settings_.path()); });
     openSettings->setObjectName("openSettings");
-    openSettings->setToolTip(tr("~/.anydebug/settings.json: fonts for the app, the editor "
+    openSettings->setToolTip(tr("~/.pybenchide/settings.json: fonts for the app, the editor "
                                 "and the terminals. Applied when saved."));
     newTermAct_ = view->addAction(tr("New &Terminal"), this, [this] { newTerminal(); });
     newTermAct_->setObjectName("newTerminal");
@@ -494,15 +494,15 @@ void MainWindow::buildActions() {
     view->addSeparator();
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
-    help->addAction(tr("&About anydebugqt"), this, [this] {
+    help->addAction(tr("&About pybenchide"), this, [this] {
         QMessageBox::about(
-            this, tr("About anydebugqt"),
-            tr("<h3>anydebugqt %1</h3>"
+            this, tr("About pybenchide"),
+            tr("<h3>pybenchide %1</h3>"
                "<p>A Qt front end for debugging Python, built on the anyeditqt "
                "editor widget and the Debug Adapter Protocol, with debugpy as "
                "the debugger.</p>"
                "<p>Copyright (C) 2026 Scott Peterman. GPLv3.</p>")
-                .arg(QStringLiteral(ANYDEBUG_VERSION)));
+                .arg(QStringLiteral(PYBENCHIDE_VERSION)));
     });
     help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
 
@@ -676,7 +676,7 @@ void MainWindow::buildDocks() {
     QDockWidget *watchDock = dock(tr("Watch"), "watchDock", watchBox, Qt::RightDockWidgetArea);
     QDockWidget *stackDock = dock(tr("Call Stack"), "callStackDock", stack_, Qt::RightDockWidgetArea);
 
-    // Messages: what anydebugqt itself has to say (settings, the language
+    // Messages: what pybenchide itself has to say (settings, the language
     // server, files it could not open). A program's output goes to its own
     // run tab.
     console_ = new QPlainTextEdit(this);
@@ -761,7 +761,7 @@ void MainWindow::buildDocks() {
     connect(tree_, &ProjectTree::pathRenamed, this, &MainWindow::onPathRenamed);
     connect(tree_, &ProjectTree::pathRemoved, this, &MainWindow::onPathRemoved);
     connect(tree_, &ProjectTree::errorOccurred, this, [this](const QString &m) {
-        appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
+        appendConsole(tr("[pybenchide] %1\n").arg(m), true);
         statusBar()->showMessage(m, 8000);
     });
     resizeDocks({varsDock}, {460}, Qt::Horizontal);
@@ -769,7 +769,7 @@ void MainWindow::buildDocks() {
 }
 
 void MainWindow::loadSettings() {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     loadAppRunSettings();
     trafficAct_->setChecked(s.value("logTraffic", false).toBool());
     {
@@ -786,7 +786,7 @@ void MainWindow::loadSettings() {
 }
 
 void MainWindow::loadAppRunSettings() {
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     restoring_ = true;
     pythonEdit_->setText(s.value("python").toString());
     argsEdit_->setText(s.value("args").toString());
@@ -799,7 +799,7 @@ void MainWindow::loadAppRunSettings() {
 
 void MainWindow::saveSettings() {
     if (restoring_) return;  // half-restored state is not worth keeping
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     s.setValue("logTraffic", trafficAct_->isChecked());
     s.setValue("runInTerminal", runInTermAct_->isChecked());
     s.setValue("stepIntoLibraries", stepIntoLibAct_->isChecked());
@@ -807,7 +807,7 @@ void MainWindow::saveSettings() {
         captureWorkspace();
         QString err;
         if (!project_->save(&err) && !err.isEmpty())
-            appendConsole(tr("[anydebugqt] cannot save project settings: %1\n").arg(err), true);
+            appendConsole(tr("[pybenchide] cannot save project settings: %1\n").arg(err), true);
         return;
     }
     s.setValue("python", pythonEdit_->text());
@@ -875,7 +875,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
     }
     stopAll();
     for (TerminalTab *t : terminals()) t->terminate();
-    QSettings s("anydebugqt", "anydebugqt");
+    QSettings s("pybenchide", "pybenchide");
     s.setValue("geometry", saveGeometry());
     s.setValue("state", saveState());
     saveSettings();
@@ -907,7 +907,7 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     QString err;
     if (!ed->openFile(key, &err)) {
         delete ed;
-        appendConsole(tr("[anydebugqt] cannot open %1: %2\n").arg(path, err), true);
+        appendConsole(tr("[pybenchide] cannot open %1: %2\n").arg(path, err), true);
         return nullptr;
     }
     ed->setMarkerLaneVisible(true);
@@ -971,7 +971,7 @@ bool MainWindow::saveEditor(EditorWidget *ed) {
     }
     QString err;
     if (!ed->saveFile(path, &err)) {
-        appendConsole(tr("[anydebugqt] save failed: %1\n").arg(err), true);
+        appendConsole(tr("[pybenchide] save failed: %1\n").arg(err), true);
         return false;
     }
     fileWatch_.noteSaved(path);
@@ -1055,7 +1055,7 @@ bool MainWindow::openProject(const QString &dir) {
     }
     const QString root = DebugSession::normalizePath(dir);
     if (!QFileInfo(root).isDir()) {
-        appendConsole(tr("[anydebugqt] not a folder: %1\n").arg(dir), true);
+        appendConsole(tr("[pybenchide] not a folder: %1\n").arg(dir), true);
         return false;
     }
     if (project_ && project_->root() == root) {
@@ -1074,12 +1074,12 @@ bool MainWindow::openProject(const QString &dir) {
     auto p = std::make_unique<Project>();
     QString err;
     if (!p->open(root, &err)) {
-        appendConsole(tr("[anydebugqt] cannot open project: %1\n").arg(err), true);
+        appendConsole(tr("[pybenchide] cannot open project: %1\n").arg(err), true);
         statusBar()->showMessage(err, 8000);
         loadAppRunSettings();
         return false;
     }
-    for (const QString &w : p->warnings()) appendConsole(tr("[anydebugqt] %1\n").arg(w), true);
+    for (const QString &w : p->warnings()) appendConsole(tr("[pybenchide] %1\n").arg(w), true);
     project_ = std::move(p);
     recents::addProject(root);
     recents::setLastProject(root);
@@ -1361,7 +1361,7 @@ bool MainWindow::resolveTarget(Target *t) {
         if (!QFileInfo(config->script).isFile()) {
             const QString m = tr("%1: no such script: %2")
                                   .arg(config->name, QDir::toNativeSeparators(config->script));
-            appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
+            appendConsole(tr("[pybenchide] %1\n").arg(m), true);
             statusBar()->showMessage(m, 8000);
             return false;
         }
@@ -1487,7 +1487,7 @@ RunInstance *MainWindow::createRun(const QString &key, const QString &title) {
             panel_->setCurrentWidget(inst->box);
     });
     connect(inst, &RunInstance::errorOccurred, this, [this, inst](const QString &m) {
-        appendRun(inst, tr("[anydebugqt] %1\n").arg(m), true);
+        appendRun(inst, tr("[pybenchide] %1\n").arg(m), true);
         statusBar()->showMessage(tr("%1: %2").arg(inst->title(), m), 8000);
     });
     connect(inst, &RunInstance::terminated, this,
@@ -1551,8 +1551,8 @@ void MainWindow::startRun(RunInstance *inst, RunInstance::Mode mode, const Targe
         d->setJustMyCode(!stepIntoLibAct_->isChecked());
         d->setExceptionFilters(raisedAct_->isChecked() ? QStringList{"raised", "uncaught"}
                                                        : QStringList{"uncaught"});
-        // AppLocalDataLocation: ~/Library/Application Support/anydebugqt on a
-        // Mac, ~/.local/share/anydebugqt on Linux.
+        // AppLocalDataLocation: ~/Library/Application Support/pybenchide on a
+        // Mac, ~/.local/share/pybenchide on Linux.
         d->setDebugpyLogDir(trafficAct_->isChecked()
                                 ? QStandardPaths::writableLocation(
                                       QStandardPaths::AppLocalDataLocation) +
@@ -1825,7 +1825,7 @@ void MainWindow::onRunState(RunInstance *inst, DebugSession::State s) {
             const auto check = [this, inst](QLineEdit *f, const QString &was, const char *name) {
                 if (f->text() == was) return;
                 appendRun(inst,
-                          tr("[anydebugqt] %1 changed during the run (\"%2\" became \"%3\"); "
+                          tr("[pybenchide] %1 changed during the run (\"%2\" became \"%3\"); "
                              "put back\n")
                               .arg(QLatin1String(name), was, f->text()),
                           true);
@@ -1901,7 +1901,7 @@ void MainWindow::updateActions() {
 }
 
 void MainWindow::updateTitle() {
-    QString t = QStringLiteral("anydebugqt");
+    QString t = QStringLiteral("pybenchide");
     if (project_) t = project_->name() + " - " + t;
     if (EditorWidget *ed = currentEditor())
         t = QFileInfo(pathOf(ed)).fileName() + (ed->isModified() ? " *" : "") + " - " + t;
@@ -1997,7 +1997,7 @@ void MainWindow::onTerminated(RunInstance *inst, int exitCode, bool killed) {
     }
     // A killed run's "exit code" is the signal number, not the script's
     // answer; printing it as one read like the script had failed.
-    const QString msg = killed ? tr("stopped (killed by anydebugqt)")
+    const QString msg = killed ? tr("stopped (killed by pybenchide)")
                                : tr("exited with code %1").arg(exitCode);
     appendRun(inst, QStringLiteral("--- %1\n").arg(msg), !killed && exitCode != 0);
     const QString status = msg.left(1).toUpper() + msg.mid(1);
@@ -2503,7 +2503,7 @@ bool MainWindow::reloadFromDisk(EditorWidget *ed) {
     const QString mode = ed->mode();
     QString err;
     if (!ed->openFile(path, &err)) {
-        appendConsole(tr("[anydebugqt] cannot reload %1: %2\n").arg(path, err), true);
+        appendConsole(tr("[pybenchide] cannot reload %1: %2\n").arg(path, err), true);
         return false;
     }
     // openFile() picks the mode from the name again; keep whatever the tab had.
@@ -2802,7 +2802,7 @@ TerminalTab *MainWindow::newTerminal() {
     panel_->setCurrentIndex(idx);
     QString err;
     if (!t->start(shell, args, {}, dir, &err)) {
-        appendConsole(tr("[anydebugqt] cannot start %1: %2\n").arg(shell, err), true);
+        appendConsole(tr("[pybenchide] cannot start %1: %2\n").arg(shell, err), true);
         panel_->removeTab(panel_->indexOf(t));
         delete t;
         panel_->setCurrentWidget(console_);
@@ -2966,7 +2966,7 @@ EvaluateDialog *MainWindow::openEvaluate(const QString &expression) {
     }
     if (!evalDialog_) {
         evalDialog_ = new EvaluateDialog(this);
-        evalDialog_->setHistory(QSettings("anydebugqt", "anydebugqt")
+        evalDialog_->setHistory(QSettings("pybenchide", "pybenchide")
                                     .value("evaluateHistory").toStringList());
         QTreeWidget *rt = evalDialog_->resultTree();
         connect(rt, &QTreeWidget::itemExpanded, this, &MainWindow::fillChildren);
@@ -3011,7 +3011,7 @@ void MainWindow::evaluateInDialog(const QString &expression) {
     const QString e = expression.trimmed();
     if (e.isEmpty()) return;
     evalDialog_->remember(e);
-    QSettings("anydebugqt", "anydebugqt").setValue("evaluateHistory", evalDialog_->history());
+    QSettings("pybenchide", "pybenchide").setValue("evaluateHistory", evalDialog_->history());
     QTreeWidget *tree = evalDialog_->resultTree();
     ++evalGen_;
     tree->clear();

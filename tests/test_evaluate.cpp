@@ -48,7 +48,7 @@ struct PausedSample {
     EditorWidget *ed = nullptr;
     bool ok = false;
     PausedSample() {
-        QSettings("anydebugqt", "anydebugqt").remove("evaluateHistory");
+        QSettings("pybenchide", "pybenchide").remove("evaluateHistory");
         const QString path = dir.filePath("sample.py");
         QFile::copy(fixture("sample.py"), path);
         QFile(path).setPermissions(QFile::ReadOwner | QFile::WriteOwner);
@@ -139,7 +139,7 @@ TEST(evaluate_shows_the_result_with_children_errors_and_history) {
     const QStringList h = p.w->evaluateDialog()->history();
     CHECK(h.size() >= 4 && h.first() == "s + 1" && h.contains("data"));
     CHECK_EQ(h.count("data"), 1);
-    CHECK(QSettings("anydebugqt", "anydebugqt").value("evaluateHistory").toStringList() == h);
+    CHECK(QSettings("pybenchide", "pybenchide").value("evaluateHistory").toStringList() == h);
 }
 
 TEST(evaluate_add_to_watches_and_stepping_clears_the_result) {
@@ -161,13 +161,13 @@ TEST(evaluate_add_to_watches_and_stepping_clears_the_result) {
     action(p.w, "stepOver")->trigger();
     CHECK(waitFor([&] { return d->resultTree()->topLevelItemCount() == 0; }, 10000));
     CHECK(d->isVisible());  // stays open across steps, as PyCharm's
-    QSettings("anydebugqt", "anydebugqt").remove("watches");  // not left for later cases
+    QSettings("pybenchide", "pybenchide").remove("watches");  // not left for later cases
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-evaluate.png: the dialog with a
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-evaluate.png: the dialog with a
 // dict result opened one level.
 TEST(evaluate_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     PausedSample p;
     if (!p.ok) { CHECK(false); return; }

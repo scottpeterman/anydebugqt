@@ -1,6 +1,6 @@
 # README-Claude-Sandbox.md
 
-Standing anydebugqt up in a Claude sandbox from cold, so changes get built and tested there rather than reasoned about. Verified on Ubuntu 24.04 with CMake 3.28, Qt 6.4.2, Python 3.13 and debugpy 1.8.22.
+Standing pybenchide up in a Claude sandbox from cold, so changes get built and tested there rather than reasoned about. Verified on Ubuntu 24.04 with CMake 3.28, Qt 6.4.2, Python 3.13 and debugpy 1.8.22.
 
 ## 1. Toolchain
 
@@ -25,54 +25,55 @@ Configure clones anyeditqt, anytermqt, PCRE2, nlohmann/json and utf8proc from gi
 Run the binary directly to see the case count that ctest hides on success:
 
 ```bash
-./build/anydebug_tests
+./build/pybenchide_tests
 ```
 
-Expected output: `199 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`. `ANYDEBUG_TIMES=1` prints each case's time, to find a slow one.
+Expected output: `202 cases, 0 failures`. Pass a substring to run a subset, for example `./build/pybenchide_tests session`. `PYBENCHIDE_TIMES=1` prints each case's time, to find a slow one.
 
 ## 3. Looking at the window
 
 The tests can save screenshots of the window while it is paused:
 
 ```bash
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests uncaught
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests project_screenshot
-ANYDEBUG_SHOT=/tmp/readme ./build/anydebug_tests readme_screenshots
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests panel_screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests evaluate_screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests view_value_screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests language_screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests assist_screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests step_into_library
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests runconfigs_screenshot
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests toolbar_shows
-ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests runs_screenshot
-ANYDEBUG_SHOT=/tmp/shot QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1400x900x24" ./build/anydebug_tests editor_menu_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests uncaught
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests project_screenshot
+PYBENCHIDE_SHOT=/tmp/readme ./build/pybenchide_tests readme_screenshots
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests panel_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests evaluate_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests view_value_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests language_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests assist_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests step_into_library
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests runconfigs_screenshot
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests toolbar_shows
+PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests runs_screenshot
+PYBENCHIDE_SHOT=/tmp/shot QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/pybenchide_tests splash_draws
+PYBENCHIDE_SHOT=/tmp/shot QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1400x900x24" ./build/pybenchide_tests editor_menu_screenshot
 ```
 
 The README's images come from two cases, run under Xvfb with the real xcb platform so fonts render as on a desktop and the shots can include tooltips, the completion list and separate dialogs (they grab the screen, not the window):
 
 ```bash
-ANYDEBUG_SHOT=/tmp/readme QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/anydebug_tests window_readme_screenshots
-ANYDEBUG_SHOT=/tmp/readme QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/anydebug_tests readme_feature_screenshots
-for f in light dark terminal completion hover hover-value references evaluate; do cp /tmp/readme-$f.png screenshots/anydebugqt-$f.png; done
+PYBENCHIDE_SHOT=/tmp/readme QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/pybenchide_tests window_readme_screenshots
+PYBENCHIDE_SHOT=/tmp/readme QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/pybenchide_tests readme_feature_screenshots
+for f in light dark terminal completion hover hover-value references evaluate; do cp /tmp/readme-$f.png screenshots/pybenchide-$f.png; done
 ```
 
-These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark), and from `panel_screenshot` `/tmp/shot-panel.png` and `-panel-dark.png` (a terminal tab in front, in each appearance). The last one writes the README's `/tmp/readme-light.png` and `/tmp/readme-dark.png`: `tests/fixtures/netdemo/inventory.py` paused on the third pass through its loop. Under Xvfb with `QT_QPA_PLATFORM=xcb` the fonts render as on a desktop; copy the two files to `screenshots/anydebugqt-light.png` and `-dark.png`.
+These write `/tmp/shot.png` (paused inside `add()`, with variables and watches filled in), `/tmp/shot-exception.png`, `/tmp/shot-project.png` (a project open, with the tree following the tab) and `/tmp/shot-project-dark.png` (the same in View → Appearance → Dark), and from `panel_screenshot` `/tmp/shot-panel.png` and `-panel-dark.png` (a terminal tab in front, in each appearance). The last one writes the README's `/tmp/readme-light.png` and `/tmp/readme-dark.png`: `tests/fixtures/netdemo/inventory.py` paused on the third pass through its loop. Under Xvfb with `QT_QPA_PLATFORM=xcb` the fonts render as on a desktop; copy the two files to `screenshots/pybenchide-light.png` and `-dark.png`.
 
 ## 4. Traps
 
 - **Never `pkill -f debugpy`.** Its pattern matches the shell command that is running it, and the sandbox shell gets killed. Kill leftover debuggees by PID.
-- **Settings are redirected in tests.** `tests/main.cpp` points `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `QSettings` at a temporary directory, so test runs never touch `~/.config/anydebugqt` or the real trash. The trash cases are Linux-only for that reason: on a Mac they would fill the real Trash.
+- **Settings are redirected in tests.** `tests/main.cpp` points `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `QSettings` at a temporary directory, so test runs never touch `~/.config/pybenchide` or the real trash. The trash cases are Linux-only for that reason: on a Mac they would fill the real Trash.
 - **`MainWindow` does not reopen the last project by itself.** `main.cpp` calls `reopenLastProject()`, so a test window always starts empty. A new test that constructs `MainWindow` gets this automatically, but only from that main.
 - **Mouse events go to `editor->viewport()`, not to the editor.** That is the same rule as in anyeditqt. An event sent to the scroll area itself is dropped without any error.
 - **`repaint()` does not paint offscreen.** Use `grab()`.
-- **`~/.anydebug/settings.json` is redirected too.** `tests/main.cpp` sets `ANYDEBUG_SETTINGS` to a file in the temporary directory, and `tests/test_settings.cpp` gives each of its cases a file of its own and puts the app font back afterwards.
+- **`~/.pybenchide/settings.json` is redirected too.** `tests/main.cpp` sets `PYBENCHIDE_SETTINGS` to a file in the temporary directory, and `tests/test_settings.cpp` gives each of its cases a file of its own and puts the app font back afterwards.
 - **Terminal tests run `/bin/sh`.** `tests/test_panel.cpp` sets `SHELL` so a developer's zsh or fish config never decides a result.
 - **`deleteLater()` needs an event loop, and the tests have none.** A test that waits for a closed tab to be deleted calls `QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)` first.
 - **jedi-language-server has no `__main__`.** `python -m jedi_language_server` fails; the app (and any probe) runs `python -c "import sys; from jedi_language_server.cli import cli; sys.exit(cli())"`. The language tests need it installed for the test interpreter, and `a_python_without_jedi_language_server_is_reported` makes a bare venv to check the failure path.
-- **Tools-interpreter cases make bare venvs.** `tests/test_tools.cpp` builds `--without-pip` venvs, so nothing from the test interpreter leaks into them. `ANYDEBUG_TARGET_PYTHON=/usr/bin/python3.11 ./build/anydebug_tests tools` runs the project side on another version (this image has 3.11, 3.12 and 3.13).
+- **Tools-interpreter cases make bare venvs.** `tests/test_tools.cpp` builds `--without-pip` venvs, so nothing from the test interpreter leaks into them. `PYBENCHIDE_TARGET_PYTHON=/usr/bin/python3.11 ./build/pybenchide_tests tools` runs the project side on another version (this image has 3.11, 3.12 and 3.13).
 - **Probing debugpy by hand:** a small Python script speaking DAP over a socket is the quickest way to find out what debugpy actually does. That is how both handshake quirks in `src/debugsession.h` were found. Pass a non-empty `arguments` object to `attach`.
 
 ## 5. What the sandbox cannot tell you

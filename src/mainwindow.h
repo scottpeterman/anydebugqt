@@ -19,7 +19,7 @@
 //
 // Without a project, the interpreter, arguments and watches are app-wide, in
 // QSettings. With one, they belong to the project: interpreter and arguments
-// in .anydebugqt/project.json, watches with the open tabs in workspace.json.
+// in .pybenchide/project.json, watches with the open tabs in workspace.json.
 #pragma once
 
 #include <QHash>
@@ -238,7 +238,7 @@ public:
     TerminalTab *runTerminal() const { return current_ ? current_->terminal.data() : nullptr; }
     QAction *runInTerminalAction() const { return runInTermAct_; }
 
-    // ~/.anydebug/settings.json. Its fonts are applied when the window is
+    // ~/.pybenchide/settings.json. Its fonts are applied when the window is
     // built and again whenever the file changes.
     AppSettings *appSettings() { return &settings_; }
     QFont editorFont() const;

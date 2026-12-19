@@ -1,7 +1,7 @@
 // src/project.h
 //
 // A project is a folder, as in VS Code and PyCharm. Its settings live in
-// <root>/.anydebugqt/, created the first time the folder is opened:
+// <root>/.pybenchide/, created the first time the folder is opened:
 //
 //   project.json     shareable: interpreter, run configurations, script
 //                    arguments for Current File, tree exclusions
@@ -27,7 +27,7 @@
 
 class Project {
 public:
-    static constexpr const char *kDirName = ".anydebugqt";
+    static constexpr const char *kDirName = ".pybenchide";
 
     // A run configuration, PyCharm's word: which script Start runs, with what.
     // Paths are absolute here and stored relative to the root. An empty cwd
@@ -53,7 +53,7 @@ public:
         }
     };
 
-    // Loads or creates <root>/.anydebugqt/. False only when the folder does
+    // Loads or creates <root>/.pybenchide/. False only when the folder does
     // not exist or the settings folder cannot be created. A settings file that
     // does not parse is not a failure: its fields keep their defaults and
     // warnings() says why.

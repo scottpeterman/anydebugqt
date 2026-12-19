@@ -194,10 +194,10 @@ TEST(hover_on_a_problem_row_shows_the_problem_first) {
     CHECK(waitFor([&] { return p.ca->lastHover().startsWith("Error:"); }, 15000));
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-completion.png and
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-completion.png and
 // /tmp/shot-signature.png.
 TEST(assist_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     AssistProject p;
     if (!p.ok) { CHECK(false); return; }

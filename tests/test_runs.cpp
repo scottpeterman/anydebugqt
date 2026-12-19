@@ -494,10 +494,10 @@ TEST(runprocess_refuses_a_missing_script) {
     CHECK(!p.isActive());
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-runs.png and -runs-dark.png: a
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-runs.png and -runs-dark.png: a
 // server running and a client paused beside it, the client's tab in front.
 TEST(runs_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     Window win;
     if (!win.ok) return;

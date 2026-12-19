@@ -62,12 +62,12 @@ bool shows(TerminalTab *t, const QString &text, int ms = 10000) {
 const QByteArray kPrintDir = "echo at:%CD%\r";
 const QByteArray kReady = "echo ready-%OS%\r";
 const QString kReadyShown = QStringLiteral("ready-Windows_NT");
-const QByteArray kPrintMark = "echo mark-%ANYDEBUG_VENV_MARK%\r";
+const QByteArray kPrintMark = "echo mark-%PYBENCHIDE_VENV_MARK%\r";
 #else
 const QByteArray kPrintDir = "echo at:$(pwd)\r";
 const QByteArray kReady = "echo ready-$((1+1))\r";
 const QString kReadyShown = QStringLiteral("ready-2");
-const QByteArray kPrintMark = "echo mark-$ANYDEBUG_VENV_MARK\r";
+const QByteArray kPrintMark = "echo mark-$PYBENCHIDE_VENV_MARK\r";
 #endif
 
 // "at:<dir>" from kPrintDir. On Windows by the folder's own name, matched
@@ -147,10 +147,10 @@ TEST(a_terminal_activates_the_project_venv) {
 #ifdef Q_OS_WIN
     // cmd runs Scripts\activate.bat. A copy, not QFile::link: on Windows that
     // makes a .lnk shortcut, which is not a python.exe.
-    writeFile(root.filePath(".venv/Scripts/activate.bat"), "@set ANYDEBUG_VENV_MARK=yes\r\n");
+    writeFile(root.filePath(".venv/Scripts/activate.bat"), "@set PYBENCHIDE_VENV_MARK=yes\r\n");
     CHECK(QFile::copy(QStandardPaths::findExecutable(testPython()), root.filePath(".venv/Scripts/python.exe")));
 #else
-    writeFile(root.filePath(".venv/bin/activate"), "ANYDEBUG_VENV_MARK=yes; export ANYDEBUG_VENV_MARK\n");
+    writeFile(root.filePath(".venv/bin/activate"), "PYBENCHIDE_VENV_MARK=yes; export PYBENCHIDE_VENV_MARK\n");
     CHECK(QFile::link(QStandardPaths::findExecutable(testPython()), root.filePath(".venv/bin/python")));
 #endif
     auto *w = makeWindow();
@@ -236,7 +236,7 @@ TEST(run_in_terminal_gives_the_script_stdin) {
     action(w, "runInTerminal")->setChecked(true);
     if (!w->openPath(script)) { CHECK(false); finish(w); return; }
     for (int run = 0; run < 2; ++run) {
-        const QString who = run ? QStringLiteral("again") : QStringLiteral("anydebug");
+        const QString who = run ? QStringLiteral("again") : QStringLiteral("pybenchide");
         const QPointer<TerminalTab> previous = w->runTerminal();
         action(w, "start")->trigger();
         // A new tab each run, in the old one's place: the old one still shows
@@ -263,10 +263,10 @@ TEST(run_in_terminal_gives_the_script_stdin) {
     finish(w);
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-panel.png and -panel-dark.png: a
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-panel.png and -panel-dark.png: a
 // project with a terminal tab in front, in both appearances.
 TEST(panel_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     QTemporaryDir root;
     QFile::copy(fixture("sample.py"), root.filePath("sample.py"));

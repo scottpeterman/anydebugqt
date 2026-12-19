@@ -26,7 +26,7 @@ struct BareVenv {
     QString sitePackages;
     bool ok = false;
     BareVenv() {
-        QString base = qEnvironmentVariable("ANYDEBUG_TARGET_PYTHON");
+        QString base = qEnvironmentVariable("PYBENCHIDE_TARGET_PYTHON");
         if (base.isEmpty()) base = testPython();
         QProcess mk;
         mk.start(base, {"-m", "venv", "--without-pip", dir.path()});
@@ -63,12 +63,12 @@ inline QByteArray toolsJson(const QString &python) {
 // One settings file per case, as in test_settings.cpp.
 struct SettingsFile {
     QTemporaryDir dir;
-    QString path = dir.filePath("anydebug/settings.json");
-    QByteArray oldEnv = qgetenv("ANYDEBUG_SETTINGS");
+    QString path = dir.filePath("pybenchide/settings.json");
+    QByteArray oldEnv = qgetenv("PYBENCHIDE_SETTINGS");
     QFont oldFont = QApplication::font();
-    SettingsFile() { qputenv("ANYDEBUG_SETTINGS", path.toUtf8()); }
+    SettingsFile() { qputenv("PYBENCHIDE_SETTINGS", path.toUtf8()); }
     ~SettingsFile() {
-        qputenv("ANYDEBUG_SETTINGS", oldEnv);
+        qputenv("PYBENCHIDE_SETTINGS", oldEnv);
         QApplication::setFont(oldFont);
     }
     void write(const QByteArray &json) {

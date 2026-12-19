@@ -124,7 +124,7 @@ TEST(run_configs_round_trip_through_project_json_relative_to_the_root) {
         p.currentRun = "helpers in sub";
         CHECK(p.save());
     }
-    const QJsonObject pj = QJsonDocument::fromJson(slurp(t.root + "/.anydebugqt/project.json")).object();
+    const QJsonObject pj = QJsonDocument::fromJson(slurp(t.root + "/.pybenchide/project.json")).object();
     const QJsonObject run = pj.value("run").toObject();
     CHECK_EQ(run.value("current").toString(), QString("helpers in sub"));
     const QJsonArray configs = run.value("configs").toArray();
@@ -164,7 +164,7 @@ TEST(run_configs_dedupe_names_reuse_scripts_and_follow_renames) {
 
 TEST(a_broken_run_entry_is_skipped_not_fatal) {
     Tree t;
-    put(t.root + "/.anydebugqt/project.json",
+    put(t.root + "/.pybenchide/project.json",
         R"({"version":1,"run":{"current":"gone","configs":[{"name":"","script":"main.py"},)"
         R"({"name":"ok","script":"main.py"},{"name":"ok","script":"helpers.py"},{"name":"noscript"}]}})");
     Project p;
@@ -222,7 +222,7 @@ TEST(the_args_field_edits_the_selected_config) {
     CHECK_EQ(run.w->runConfigBox()->currentText(), QString("Current File"));
 
     const QJsonObject pj =
-        QJsonDocument::fromJson(slurp(run.tree.root + "/.anydebugqt/project.json")).object();
+        QJsonDocument::fromJson(slurp(run.tree.root + "/.pybenchide/project.json")).object();
     const QJsonArray configs = pj.value("run").toObject().value("configs").toArray();
     CHECK_EQ(configs[0].toObject().value("args").toString(), QString("--one --edited"));
 }
@@ -331,10 +331,10 @@ TEST(a_config_without_a_script_does_not_pass) {
     CHECK(dlg.errorLabel()->text().contains("no script"));
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-runconfigs.png (the toolbar with
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-runconfigs.png (the toolbar with
 // the box) and /tmp/shot-runconfigs-dialog.png.
 TEST(runconfigs_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     Window run;
     CHECK(run.ok);
@@ -385,9 +385,9 @@ TEST(the_toolbar_shows_icons_with_names_and_keys_in_tooltips) {
     CHECK(run.action("start")->toolTip().startsWith("Continue ("));
     CHECK(run.action("start")->icon().pixmap(QSize(18, 18)).toImage().cacheKey() != startKey);
 
-    // ANYDEBUG_SHOT=/tmp/shot writes -toolbar-paused.png, -toolbar-idle.png
+    // PYBENCHIDE_SHOT=/tmp/shot writes -toolbar-paused.png, -toolbar-idle.png
     // and -toolbar-dark.png.
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     pump(200);
     tb->grab().save(shot + "-toolbar-paused.png");

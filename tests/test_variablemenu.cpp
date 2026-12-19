@@ -94,7 +94,7 @@ TEST(variables_items_know_the_expression_they_evaluate_to) {
     p.w->addWatch("len(big)");
     QTreeWidget *wt = p.w->watchTree();
     CHECK(p.w->expressionOf(wt->topLevelItem(wt->topLevelItemCount() - 1)) == "len(big)");
-    QSettings("anydebugqt", "anydebugqt").remove("watches");
+    QSettings("pybenchide", "pybenchide").remove("watches");
 }
 
 TEST(evaluate_from_a_variable_opens_on_it_and_recentres_from_the_result) {
@@ -165,9 +165,9 @@ TEST(view_value_shows_a_string_as_text_or_as_its_repr) {
     CHECK(latestViewer(p.w) == nullptr);
 }
 
-// ANYDEBUG_SHOT=/tmp/shot writes /tmp/shot-view-str.png and -view-list.png.
+// PYBENCHIDE_SHOT=/tmp/shot writes /tmp/shot-view-str.png and -view-list.png.
 TEST(view_value_screenshot) {
-    const QString shot = qEnvironmentVariable("ANYDEBUG_SHOT");
+    const QString shot = qEnvironmentVariable("PYBENCHIDE_SHOT");
     if (shot.isEmpty()) return;
     PausedValues p;
     if (!p.ok) { CHECK(false); return; }

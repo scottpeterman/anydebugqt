@@ -11,7 +11,7 @@
                             not applied.
     CFBundleDocumentTypes   Without it Finder does not know the app opens
                             anything: no Open With, no drag onto the Dock icon.
-    LSMinimumSystemVersion  Substituted from ANYDEBUG_MIN_MACOS, never straight
+    LSMinimumSystemVersion  Substituted from PYBENCHIDE_MIN_MACOS, never straight
                             from CMAKE_OSX_DEPLOYMENT_TARGET, which is usually
                             unset. An EMPTY LSMinimumSystemVersion is worse than
                             an absent one.
@@ -55,12 +55,12 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>LSMinimumSystemVersion</key>
-	<string>${ANYDEBUG_MIN_MACOS}</string>
+	<string>${PYBENCHIDE_MIN_MACOS}</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 
 	<!--
-	  Python sources only, and as Alternate: anydebugqt shows up in Open With
+	  Python sources only, and as Alternate: pybenchide shows up in Open With
 	  for a .py file without competing with the editor that owns .py.
 	-->
 	<key>CFBundleDocumentTypes</key>

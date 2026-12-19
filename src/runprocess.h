@@ -72,7 +72,7 @@ Q_SIGNALS:
     void stateChanged(DebugSession::State state);
     void output(const QString &text, bool isError);
     void errorOccurred(const QString &message);
-    // As DebugSession's: `killed` when anydebugqt ended it, and exitCode then
+    // As DebugSession's: `killed` when pybenchide ended it, and exitCode then
     // means nothing about the script.
     void terminated(int exitCode, bool killed);
 

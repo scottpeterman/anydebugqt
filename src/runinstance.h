@@ -54,13 +54,16 @@ public:
     DebugSession *anyDebugSession() const { return debug_; }  // regardless of mode
 
     bool start(const QString &script, const QStringList &args, const QString &cwd);
+    // python -m `module`, in `cwd`.
+    bool startModule(const QString &module, const QStringList &args, const QString &cwd);
     void stop();
     DebugSession::State state() const;
     bool isActive() const { return state() != DebugSession::State::Idle; }
 
     // What the run is running, for the library check and the terminal tab's
-    // name.
+    // name: a script's path, or for a module run, empty and module() set.
     QString script() const { return script_; }
+    QString module() const { return module_; }
 
     // The last stop's frames, kept so that selecting this instance again
     // shows where it is paused.
@@ -92,6 +95,7 @@ private:
     QString key_;
     QString title_;
     QString script_;
+    QString module_;
     Mode mode_ = Mode::Debug;
     DebugSession *debug_ = nullptr;
     RunProcess *run_ = nullptr;

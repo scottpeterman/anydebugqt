@@ -207,11 +207,30 @@ bool DebugSession::start(const QString &script, const QStringList &args,
         Q_EMIT errorOccurred(tr("no such script: %1").arg(script));
         return false;
     }
+    return startLaunch(QStringLiteral("program"), fi.absoluteFilePath(), args,
+                       workingDir.isEmpty() ? fi.absolutePath() : workingDir);
+}
 
+bool DebugSession::startModule(const QString &module, const QStringList &args,
+                               const QString &workingDir) {
+    if (state_ != State::Idle) {
+        Q_EMIT errorOccurred(tr("a session is already running"));
+        return false;
+    }
+    if (module.trimmed().isEmpty() || workingDir.isEmpty()) {
+        Q_EMIT errorOccurred(tr("a module run needs a module name and a working directory"));
+        return false;
+    }
+    // debugpy's "module" launch: python -m <module>, with the working
+    // directory first on sys.path.
+    return startLaunch(QStringLiteral("module"), module.trimmed(), args, workingDir);
+}
+
+bool DebugSession::startLaunch(const QString &kind, const QString &target,
+                               const QStringList &args, const QString &cwd) {
     const QString interpreter = resolveInterpreter(python_);
     const QString adapterPython =
         toolsPython_.trimmed().isEmpty() ? interpreter : resolveInterpreter(toolsPython_.trimmed());
-    const QString cwd = workingDir.isEmpty() ? fi.absolutePath() : workingDir;
     runningInTerminal_ = runInTerminal_ && bool(launcher_);
 
     QStringList argv{QStringLiteral("-m"), QStringLiteral("debugpy.adapter")};
@@ -233,7 +252,7 @@ bool DebugSession::start(const QString &script, const QStringList &args,
         {"name", "pybenchide"},
         {"type", "python"},
         {"request", "launch"},
-        {"program", fi.absoluteFilePath()},
+        {kind, target},
         {"args", QJsonArray::fromStringList(args)},
         {"cwd", cwd},
         {"python", QJsonArray{interpreter}},

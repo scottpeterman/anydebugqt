@@ -156,10 +156,10 @@ Tests: `tests/test_runs.cpp` -- a Run with no debugger loaded and stdin closed, 
 
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
-| Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Done for scripts: the toolbar box, Current File, Edit Configurations, `run` in `project.json`. Environment variables and modules are left. |
+| Named configurations | Script or module, parameters, interpreter, working directory, environment variables, kept per project | launch: `program` or `module`, `args`, `python`, `cwd`, `env` | Done for scripts and modules: the toolbar box, Current File, Edit Configurations, `run` in `project.json`. Environment variables are left. |
 | `~` and quoting in parameters | Handled like a shell | n/a | Today `~/.ssh/id_rsa` reaches the script literally (seen in the netmiko run). |
 | Interpreter picker | Lists project venvs and system interpreters | n/a | Moved to Phase 11, with New Project. Run configurations get it for their Interpreter field. |
-| Run as module | `-m package` | launch `module` | For `python -m sc2.ui` style entry points, like seccart2's `__main__`. The Edit Configurations dialog gets a Script / Module choice, as PyCharm's has: Module takes a dotted name, and `project.json`'s `run` entry stores `module` in place of `program`. The working directory defaults to the project root, so the package imports without setting `PYTHONPATH`. From the tree, right-click a package's `__main__.py` to get Debug 'package' as a module. |
+| Run as module (done) | `-m package` | launch `module` | `RunProcess::startModule()` and `DebugSession::startModule()` (debugpy's `module` launch); a configuration's `module` in `project.json` in place of `script`. Edit Configurations has Run: Script / Module (python -m), Module a dotted name, checked; switching a package's `__main__.py` fills in its name. The working directory defaults to the project root, first on `sys.path`, so the package imports without `PYTHONPATH`. A package's `__main__.py` starts as its module from the tree, the editor menu and Current File (`Project::moduleFor()`), and the menus say `Run 'sc2'`. Not checked on disk: a module can be installed in the venv. |
 | Django, Flask, pytest | Run configuration types | launch `django: true`, `jinja: true`, or `module: pytest` | Later. |
 
 ## Phase 8: Threads, processes, attach

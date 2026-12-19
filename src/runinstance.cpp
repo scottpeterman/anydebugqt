@@ -31,8 +31,20 @@ void RunInstance::prepare(Mode m) {
     }
 }
 
+bool RunInstance::startModule(const QString &module, const QStringList &args,
+                              const QString &cwd) {
+    script_.clear();
+    module_ = module;
+    stopRequested = false;
+    frames.clear();
+    selectedFrame = 0;
+    if (mode_ == Mode::Debug) return debug_ && debug_->startModule(module, args, cwd);
+    return run_ && run_->startModule(module, args, cwd);
+}
+
 bool RunInstance::start(const QString &script, const QStringList &args, const QString &cwd) {
     script_ = script;
+    module_.clear();
     stopRequested = false;
     frames.clear();
     selectedFrame = 0;

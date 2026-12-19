@@ -252,6 +252,7 @@ if(PYBENCHIDE_BUILD_TESTS)
         tests/test_editormenu.cpp
         tests/test_splash.cpp
         tests/test_launchenv.cpp
+        tests/test_modules.cpp
     )
     target_link_libraries(pybenchide_tests PRIVATE pybenchide_lib)
     target_compile_definitions(pybenchide_tests PRIVATE

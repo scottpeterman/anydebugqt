@@ -15,9 +15,8 @@ QString MainWindow::selectedKey() const {
     EditorWidget *ed = currentEditor();
     if (!ed) return QString();
     if (project_) {
-        for (const Project::RunConfig &c : std::as_const(project_->runConfigs))
-            if (DebugSession::normalizePath(c.script) == pathOf(ed)) return c.name;
-        return QString();
+        const int i = project_->runIndexForFile(pathOf(ed));
+        return i >= 0 ? project_->runConfigs[i].name : QString();
     }
     return pathOf(ed);
 }
@@ -35,11 +34,13 @@ bool MainWindow::resolveTarget(Target *t) {
                 statusBar()->showMessage(tr("Open a Python file to run"), 5000);
                 return false;
             }
-            const int i = project_->ensureRunConfig(pathOf(ed), argsEdit_->text());
+            const int i = project_->ensureRunConfigForFile(pathOf(ed), argsEdit_->text());
             selectRunConfig(project_->runConfigs[i].name);
         }
         config = project_->runConfigs[project_->runIndex(project_->currentRun)];
-        if (!QFileInfo(config->script).isFile()) {
+        // A module is not checked: it may be installed in the venv
+        // (python -m pytest) rather than be a folder in the project.
+        if (config->module.isEmpty() && !QFileInfo(config->script).isFile()) {
             const QString m = tr("%1: no such script: %2")
                                   .arg(config->name, QDir::toNativeSeparators(config->script));
             appendConsole(tr("[pybenchide] %1\n").arg(m), true);
@@ -64,11 +65,13 @@ bool MainWindow::resolveTarget(Target *t) {
         t->python = project_->effectivePython(*config);
         t->cwd = project_->effectiveCwd(*config);
         t->script = config->script;
+        t->module = config->module;
         t->args = config->args;
         t->key = config->name;
         t->title = config->name;
     } else {
         t->script = pathOf(ed);
+        t->module.clear();
         t->key = t->script;
         t->title = QFileInfo(t->script).fileName();
     }
@@ -253,13 +256,18 @@ void MainWindow::startRun(RunInstance *inst, RunInstance::Mode mode, const Targe
     inst->fieldsSet = true;
 
     const int idx = panel_->indexOf(inst->box);
-    if (idx >= 0) panel_->setTabToolTip(idx, QDir::toNativeSeparators(t.script));
+    if (idx >= 0)
+        panel_->setTabToolTip(idx, t.module.isEmpty() ? QDir::toNativeSeparators(t.script)
+                                                      : QStringLiteral("python -m %1").arg(t.module));
     selectRun(inst);
     appendRun(inst,
               tr("\n--- %1 %2 %3\n")
                   .arg(mode == RunInstance::Mode::Debug ? tr("debug") : tr("run"), t.title, t.args),
               false);
-    inst->start(t.script, QProcess::splitCommand(t.args), t.cwd);
+    if (t.module.isEmpty())
+        inst->start(t.script, QProcess::splitCommand(t.args), t.cwd);
+    else
+        inst->startModule(t.module, QProcess::splitCommand(t.args), t.cwd);
     updateRunTab(inst);
 }
 
@@ -267,7 +275,8 @@ void MainWindow::debugFile(const QString &path) {
     if (!openPath(path)) return;
     if (project_) {
         storeArgs();
-        const int i = project_->ensureRunConfig(DebugSession::normalizePath(path), QString());
+        const int i =
+            project_->ensureRunConfigForFile(DebugSession::normalizePath(path), QString());
         selectRunConfig(project_->runConfigs[i].name);
     }
     launch(RunInstance::Mode::Debug);
@@ -277,7 +286,8 @@ void MainWindow::runFile(const QString &path) {
     if (!openPath(path)) return;
     if (project_) {
         storeArgs();
-        const int i = project_->ensureRunConfig(DebugSession::normalizePath(path), QString());
+        const int i =
+            project_->ensureRunConfigForFile(DebugSession::normalizePath(path), QString());
         selectRunConfig(project_->runConfigs[i].name);
     }
     launch(RunInstance::Mode::Run);

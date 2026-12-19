@@ -26,6 +26,7 @@
 #include <thread>
 
 #include "fsutil.h"
+#include "project.h"
 
 namespace {
 
@@ -553,12 +554,19 @@ QMenu *ProjectTree::buildContextMenu(QTreeWidgetItem *item) {
 
     if (file) {
         if (isPython(path)) {
-            QAction *run = menu->addAction(tr("Run '%1'").arg(name), this,
+            // A package's __main__.py starts as its module: "Run 'sc2'".
+            const QString module = Project::moduleFor(m_root, path);
+            const QString label = module.isEmpty() ? name : module;
+            QAction *run = menu->addAction(tr("Run '%1'").arg(label), this,
                                            [this, path] { emit runRequested(path); });
             run->setObjectName("treeRun");
-            QAction *dbg = menu->addAction(tr("Debug '%1'").arg(name), this,
+            QAction *dbg = menu->addAction(tr("Debug '%1'").arg(label), this,
                                            [this, path] { emit debugRequested(path); });
             dbg->setObjectName("treeDebug");
+            if (!module.isEmpty()) {
+                run->setToolTip(QStringLiteral("python -m %1").arg(module));
+                dbg->setToolTip(QStringLiteral("python -m %1").arg(module));
+            }
         }
         menu->addAction(tr("Open"), this, [this, path] { emit fileOpenRequested(path); })
             ->setObjectName("treeOpen");

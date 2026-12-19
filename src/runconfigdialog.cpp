@@ -1,6 +1,7 @@
 // src/runconfigdialog.cpp
 #include "runconfigdialog.h"
 
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -11,6 +12,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSplitter>
 #include <QToolButton>
@@ -58,9 +60,16 @@ RunConfigDialog::RunConfigDialog(const Project &project, const QString &newScrip
     };
     name_ = new QLineEdit(form_);
     name_->setObjectName("runName");
+    kind_ = new QComboBox(form_);
+    kind_->setObjectName("runKind");
+    kind_->addItem(tr("Script"));
+    kind_->addItem(tr("Module (python -m)"));
     script_ = new QLineEdit(form_);
     script_->setObjectName("runScript");
     script_->setPlaceholderText(tr("script, relative to the project root"));
+    module_ = new QLineEdit(form_);
+    module_->setObjectName("runModule");
+    module_->setPlaceholderText(tr("module name: sc2, or sc2.tools.probe"));
     args_ = new QLineEdit(form_);
     args_->setObjectName("runArgs");
     args_->setPlaceholderText(tr("script arguments"));
@@ -73,7 +82,10 @@ RunConfigDialog::RunConfigDialog(const Project &project, const QString &newScrip
     interp_->setPlaceholderText(projPython.isEmpty() ? tr("the project's interpreter")
                                                      : tr("project: %1").arg(projPython));
     form->addRow(tr("Name:"), name_);
-    form->addRow(tr("Script:"), withBrowse(script_, [this] { browseScript(); }));
+    form->addRow(tr("Run:"), kind_);
+    scriptRow_ = withBrowse(script_, [this] { browseScript(); });
+    form->addRow(tr("Script:"), scriptRow_);
+    form->addRow(tr("Module:"), module_);
     form->addRow(tr("Parameters:"), args_);
     form->addRow(tr("Working directory:"), withBrowse(cwd_, [this] { browseCwd(); }));
     form->addRow(tr("Interpreter:"), interp_);
@@ -100,8 +112,16 @@ RunConfigDialog::RunConfigDialog(const Project &project, const QString &newScrip
         store();
         load(row);
     });
-    for (QLineEdit *e : {name_, script_, args_, cwd_, interp_})
+    for (QLineEdit *e : {name_, script_, module_, args_, cwd_, interp_})
         connect(e, &QLineEdit::textEdited, this, [this] { store(); });
+    connect(kind_, &QComboBox::currentIndexChanged, this, [this](int i) {
+        if (loading_) return;
+        // A package's __main__.py switched to Module: its name, filled in.
+        if (i == 1 && module_->text().trimmed().isEmpty())
+            module_->setText(project_.moduleForMain(stored(script_->text())));
+        showKind(i == 1);
+        store();
+    });
     connect(addBtn, &QPushButton::clicked, this, &RunConfigDialog::addConfig);
     connect(copyBtn_, &QPushButton::clicked, this, &RunConfigDialog::copyConfig);
     connect(removeBtn_, &QPushButton::clicked, this, &RunConfigDialog::removeConfig);
@@ -141,7 +161,10 @@ void RunConfigDialog::load(int row) {
     const bool have = row >= 0 && row < configs_.size();
     const Project::RunConfig c = have ? configs_[row] : Project::RunConfig{};
     name_->setText(c.name);
+    kind_->setCurrentIndex(c.module.isEmpty() ? 0 : 1);
+    showKind(!c.module.isEmpty());
     script_->setText(shown(c.script));
+    module_->setText(c.module);
     args_->setText(c.args);
     cwd_->setText(shown(c.cwd));
     interp_->setText(c.interpreter);
@@ -153,12 +176,28 @@ void RunConfigDialog::store() {
     if (loading_ || row_ < 0 || row_ >= configs_.size()) return;
     Project::RunConfig &c = configs_[row_];
     c.name = name_->text().trimmed();
-    c.script = stored(script_->text());
+    if (kind_->currentIndex() == 1) {
+        c.module = module_->text().trimmed();
+        c.script.clear();
+    } else {
+        c.script = stored(script_->text());
+        c.module.clear();
+    }
     c.args = args_->text();
     c.cwd = stored(cwd_->text());
     c.interpreter = interp_->text().trimmed();
     if (QListWidgetItem *it = list_->item(row_)) it->setText(c.name.isEmpty() ? tr("(unnamed)") : c.name);
     error_->hide();
+}
+
+void RunConfigDialog::showKind(bool module) {
+    auto *form = qobject_cast<QFormLayout *>(form_->layout());
+    for (QWidget *w : {static_cast<QWidget *>(scriptRow_), static_cast<QWidget *>(module_)}) {
+        const bool show = (w == module_) == module;
+        w->setVisible(show);
+        if (QWidget *label = form->labelForField(w)) label->setVisible(show);
+    }
+    args_->setPlaceholderText(module ? tr("module arguments") : tr("script arguments"));
 }
 
 void RunConfigDialog::updateEnabled() {
@@ -228,8 +267,15 @@ bool RunConfigDialog::validate() {
             why = tr("A configuration has no name.");
         else if (seen.contains(c.name))
             why = tr("Two configurations are named \"%1\".").arg(c.name);
-        else if (c.script.isEmpty())
-            why = tr("\"%1\" has no script.").arg(c.name);
+        else if (c.module.isEmpty() && c.script.isEmpty())
+            why = tr("\"%1\" has no script or module.").arg(c.name);
+        else if (!c.module.isEmpty() &&
+                 !QRegularExpression(QStringLiteral(
+                      "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"))
+                      .match(c.module)
+                      .hasMatch())
+            why = tr("\"%1\": \"%2\" is not a module name (dotted, like sc2.tools.probe).")
+                      .arg(c.name, c.module);
         seen.insert(c.name);
         if (!why.isEmpty()) {
             list_->setCurrentRow(i);

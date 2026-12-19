@@ -112,6 +112,10 @@ add_library(anydebug_lib STATIC
     src/project.h
     src/runconfigdialog.cpp
     src/runconfigdialog.h
+    src/runinstance.cpp
+    src/runinstance.h
+    src/runprocess.cpp
+    src/runprocess.h
     src/toolicons.cpp
     src/toolicons.h
     src/projecttree.cpp
@@ -221,6 +225,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_diskwatch.cpp
         tests/test_editmenu.cpp
         tests/test_find.cpp
+        tests/test_runs.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

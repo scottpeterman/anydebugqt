@@ -59,7 +59,7 @@ struct ImportRun {
         if (!w) return;
         if (QAction *t = action("runInTerminal")) t->setChecked(false);
         w->stopDebugging();
-        waitFor([&] { return !w->session()->isActive(); }, 10000);
+        waitFor([&] { return !w->isRunning(); }, 10000);
         delete w;
     }
     static void put(const QString &path, const QByteArray &data) {
@@ -67,7 +67,7 @@ struct ImportRun {
         if (f.open(QIODevice::WriteOnly)) f.write(data);
     }
     QAction *action(const char *name) const { return w->findChild<QAction *>(name); }
-    bool paused() const { return w->session()->state() == DebugSession::State::Stopped; }
+    bool paused() const { return (w->pausedSession() != nullptr); }
     bool stoppedAt(EditorWidget *ed, int row) const {
         if (!ed || !paused()) return false;
         const auto rows = ed->lineMarkerRows(LM::ExecutionPoint);

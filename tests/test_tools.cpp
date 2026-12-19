@@ -280,9 +280,9 @@ TEST(the_window_uses_tools_python_from_settings_json) {
         TerminalTab *t = w->runTerminal();
         return t && t->text().contains("got project venv");
     }, 30000));
-    CHECK(waitFor([&] { return !w->session()->isActive(); }, 20000));
-    CHECK(w->consoleView()->toPlainText().contains("exited with code 0"));
-    CHECK(w->consoleView()->toPlainText().contains("debugpy from: "));
+    CHECK(waitFor([&] { return !w->isRunning(); }, 20000));
+    CHECK(w->runConsole()->toPlainText().contains("exited with code 0"));
+    CHECK(w->runConsole()->toPlainText().contains("debugpy from: "));
     inTerm->setChecked(false);
     w->stopDebugging();
     delete w;

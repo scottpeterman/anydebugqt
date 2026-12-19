@@ -179,7 +179,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         if (project_ && !restoring_)
             if (EditorWidget *ed = currentEditor()) tree_->revealPath(pathOf(ed));
     });
-    defaultPython_ = session_.python();
+    defaultPython_ = DebugSession().python();
+    confirmRerun_ = [this](const QString &title) {
+        return QMessageBox::question(this, tr("Already running"),
+                                     tr("'%1' is running. Stop it and start it again?").arg(title),
+                                     QMessageBox::Yes | QMessageBox::Cancel,
+                                     QMessageBox::Yes) == QMessageBox::Yes;
+    };
 
     bpTimer_.setSingleShot(true);
     bpTimer_.setInterval(150);
@@ -215,7 +221,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     if (!settingsOk)
         appendConsole(tr("[anydebugqt] settings not applied: %1\n").arg(settingsError), true);
 
-    assist_ = new CodeAssist(&lang_, &session_, [this] { return currentFrameId_; }, this);
+    assist_ = new CodeAssist(&lang_, [this] { return session(); },
+                             [this] { return currentFrameId_; }, this);
     lspLabel_ = new QLabel(this);
     lspLabel_->setObjectName("languageServerStatus");
     statusBar()->addPermanentWidget(lspLabel_);
@@ -237,37 +244,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(&lang_, &LanguageService::diagnosticsChanged, this, [this] { diagTimer_.start(); });
     if (!grammar_) statusBar()->showMessage(tr("No grammar corpus found: no syntax colouring"));
 
-    connect(&session_, &DebugSession::stateChanged, this, &MainWindow::onStateChanged);
-    connect(&session_, &DebugSession::stopped, this, &MainWindow::onStopped);
-    connect(&session_, &DebugSession::resumed, this, &MainWindow::onResumed);
-    connect(&session_, &DebugSession::terminated, this, &MainWindow::onTerminated);
-    connect(&session_, &DebugSession::output, this, [this](const QString &text, bool isError) {
-        appendConsole(text, isError);
-        // The program's stderr is worth seeing even with a terminal in front.
-        if (isError && panel_->currentWidget() != consoleBox_)
-            panel_->setCurrentWidget(consoleBox_);
-    });
-    session_.setTerminalLauncher([this](const QStringList &args, const QString &cwd,
-                                        const QStringList &env, const QString &,
-                                        QString *error) {
-        return launchInTerminal(args, cwd, env, error);
-    });
-    connect(&session_, &DebugSession::errorOccurred, this, [this](const QString &m) {
-        appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
-        statusBar()->showMessage(m, 8000);
-    });
-    connect(&session_, &DebugSession::breakpointsUpdated, this,
-            &MainWindow::onBreakpointsUpdated);
-
     loadSettings();
     updateActions();
     updateTitle();
 }
 
 MainWindow::~MainWindow() {
-    // The session's process must not outlive the window, and its signals must
+    // The runs' processes must not outlive the window, and their signals must
     // not reach widgets that are being torn down.
-    session_.disconnect(this);
+    for (RunInstance *inst : std::as_const(runs_)) {
+        inst->disconnect(this);
+        if (DebugSession *d = inst->anyDebugSession()) d->disconnect(this);
+        if (inst->repl) inst->repl->disconnect(this);
+    }
+    current_ = nullptr;
     bpTimer_.stop();
     // ~QWidget closes the window AFTER this class's members are gone, and
     // closing moves focus: a Python or Args field with the cursor in it then
@@ -318,12 +308,47 @@ void MainWindow::buildActions() {
         (*slot)->setShortcut(key);
         (*slot)->setShortcutContext(Qt::ApplicationShortcut);
     };
-    add(&startAct_, tr("&Start / Continue"), "start", QKeySequence(Qt::Key_F5),
-        [this] { startOrContinue(); });
+    // Run: Ctrl+F5, VS Code's Run Without Debugging. On a Mac Qt::CTRL is
+    // Command, and Cmd+F5 is VoiceOver, so there it is PyCharm's Ctrl+R.
+#ifdef Q_OS_MACOS
+    const QKeySequence runKey(Qt::META | Qt::Key_R);
+#else
+    const QKeySequence runKey(Qt::CTRL | Qt::Key_F5);
+#endif
+    // Debug: PyCharm's keys, Shift+F9, or Ctrl+D on a Mac. Run and Debug
+    // always start what the toolbar's box shows, paused runs or not; Resume
+    // is its own item, as in PyCharm's Run menu.
+#ifdef Q_OS_MACOS
+    const QKeySequence debugKey(Qt::META | Qt::Key_D);
+    const QKeySequence resumeKey(Qt::CTRL | Qt::ALT | Qt::Key_R);  // Cmd+Option+R
+#else
+    const QKeySequence debugKey(Qt::SHIFT | Qt::Key_F9);
+    const QKeySequence resumeKey;  // F9 is Toggle Breakpoint here; F5 resumes
+#endif
+    add(&runAct_, tr("&Run"), "run", runKey, [this] { launch(RunInstance::Mode::Run); });
+    add(&debugAct_, tr("&Debug"), "debug", debugKey, [this] { launch(RunInstance::Mode::Debug); });
+    add(&resumeAct_, tr("&Resume"), "resume", resumeKey, [this] {
+        if (DebugSession *d = pausedSession()) d->resume();
+    });
+    // F5 as in VS Code: resume the selected run if it is paused and is what
+    // the box shows, otherwise debug what the box shows. A key, not a menu
+    // item: the menu has Debug and Resume for the two things it does.
+    startAct_ = new QAction(tr("&Debug"), this);
+    startAct_->setObjectName("start");
+    startAct_->setShortcut(QKeySequence(Qt::Key_F5));
+    startAct_->setShortcutContext(Qt::ApplicationShortcut);
+    connect(startAct_, &QAction::triggered, this, [this] { startOrContinue(); });
+    addAction(startAct_);
     add(&pauseAct_, tr("&Pause"), "pause", QKeySequence(Qt::Key_F6),
-        [this] { session_.pause(); });
+        [this] { if (DebugSession *d = session()) d->pause(); });
     add(&stopAct_, tr("S&top"), "stop", QKeySequence(Qt::SHIFT | Qt::Key_F5),
         [this] { stopDebugging(); });
+    stopAllAct_ = debug->addAction(tr("Stop &All"), this, [this] { stopAll(); });
+    stopAllAct_->setObjectName("stopAll");
+    // The toolbar's Stop drops down to the runs that can be stopped.
+    stopMenu_ = new QMenu(this);
+    stopMenu_->setObjectName("stopMenu");
+    connect(stopMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildStopMenu);
     debug->addSeparator();
     // macOS takes F11 for Show Desktop, so a Mac keyboard never delivers it.
     // There the keys are PyCharm's macOS ones: F8 over, F7 into, Shift+F8 out.
@@ -333,9 +358,12 @@ void MainWindow::buildActions() {
     const QKeySequence overKey(Qt::Key_F10), intoKey(Qt::Key_F11),
         outKey(Qt::SHIFT | Qt::Key_F11);
 #endif
-    add(&overAct_, tr("Step &Over"), "stepOver", overKey, [this] { session_.stepOver(); });
-    add(&intoAct_, tr("Step &Into"), "stepInto", intoKey, [this] { session_.stepInto(); });
-    add(&outAct_, tr("Step O&ut"), "stepOut", outKey, [this] { session_.stepOut(); });
+    add(&overAct_, tr("Step &Over"), "stepOver", overKey,
+        [this] { if (DebugSession *d = session()) d->stepOver(); });
+    add(&intoAct_, tr("Step &Into"), "stepInto", intoKey,
+        [this] { if (DebugSession *d = session()) d->stepInto(); });
+    add(&outAct_, tr("Step O&ut"), "stepOut", outKey,
+        [this] { if (DebugSession *d = session()) d->stepOut(); });
     debug->addSeparator();
     editRunAct_ = debug->addAction(tr("Edit &Run Configurations..."), this,
                                    [this] { editRunConfigs(); });
@@ -350,12 +378,14 @@ void MainWindow::buildActions() {
     add(&evalAct_, tr("&Evaluate Expression..."), "evaluate", QKeySequence(Qt::ALT | Qt::Key_F8),
         [this] { openEvaluate(); });
     debug->addSeparator();
-    QAction *raised = debug->addAction(tr("Break on &Raised Exceptions"));
-    raised->setCheckable(true);
-    raised->setObjectName("breakOnRaised");
-    connect(raised, &QAction::toggled, this, [this](bool on) {
-        session_.setExceptionFilters(on ? QStringList{"raised", "uncaught"}
-                                        : QStringList{"uncaught"});
+    raisedAct_ = debug->addAction(tr("Break on &Raised Exceptions"));
+    raisedAct_->setCheckable(true);
+    raisedAct_->setObjectName("breakOnRaised");
+    // Every debug run at once, as breakpoints are; new runs read it at start.
+    connect(raisedAct_, &QAction::toggled, this, [this](bool on) {
+        for (DebugSession *d : liveDebugSessions())
+            d->setExceptionFilters(on ? QStringList{"raised", "uncaught"}
+                                      : QStringList{"uncaught"});
     });
 
     stepIntoLibAct_ = debug->addAction(tr("Step Into &Library Code"));
@@ -369,8 +399,8 @@ void MainWindow::buildActions() {
     runInTermAct_ = debug->addAction(tr("Run in &Terminal"));
     runInTermAct_->setObjectName("runInTerminal");
     runInTermAct_->setCheckable(true);
-    runInTermAct_->setToolTip(tr("Run the script in a terminal tab, so input(), getpass and "
-                                 "curses work. Takes effect on the next run."));
+    runInTermAct_->setToolTip(tr("Run or debug the script in a terminal tab, so input(), "
+                                 "getpass and curses work. Takes effect on the next start."));
     connect(runInTermAct_, &QAction::toggled, this, [this] { saveSettings(); });
 
     debug->addSeparator();
@@ -479,7 +509,7 @@ void MainWindow::buildActions() {
     tb->addWidget(new QLabel(tr(" Python: "), tb));
     pythonEdit_ = new QLineEdit(tb);
     pythonEdit_->setObjectName("python");
-    pythonEdit_->setPlaceholderText(session_.python());
+    pythonEdit_->setPlaceholderText(defaultPython_);
     pythonEdit_->setToolTip(tr("Interpreter to run the script with. debugpy and "
                                "jedi-language-server come from tools.python in "
                                "settings.json when it is set, otherwise from this one."));
@@ -504,7 +534,7 @@ void MainWindow::buildActions() {
     runCombo_->setObjectName("runConfig");
     runCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     runCombo_->setMinimumContentsLength(12);
-    runCombo_->setToolTip(tr("What Start runs"));
+    runCombo_->setToolTip(tr("What Run and Debug start"));
     tb->addWidget(runCombo_);
     connect(runCombo_, &QComboBox::activated, this, [this](int i) {
         const QString d = runCombo_->itemData(i).toString();
@@ -516,7 +546,11 @@ void MainWindow::buildActions() {
         }
         selectRunConfig(d == kCurrentFileItem ? QString() : d);
     });
-    for (QAction *a : {startAct_, pauseAct_, stopAct_}) tb->addAction(a);
+    for (QAction *a : {runAct_, debugAct_, resumeAct_, pauseAct_, stopAct_}) tb->addAction(a);
+    if (auto *b = qobject_cast<QToolButton *>(tb->widgetForAction(stopAct_))) {
+        b->setMenu(stopMenu_);
+        b->setPopupMode(QToolButton::MenuButtonPopup);
+    }
     tb->addSeparator();
     for (QAction *a : {overAct_, intoAct_, outAct_}) tb->addAction(a);
     tb->addSeparator();
@@ -528,11 +562,14 @@ void MainWindow::buildActions() {
 
 void MainWindow::applyToolIcons() {
     using toolicons::Kind;
-    const bool paused = session_.state() == DebugSession::State::Stopped;
+    const bool continues = startContinues();
     const struct {
         QAction *a;
         Kind k;
-    } icons[] = {{startAct_, paused ? Kind::Continue : Kind::Start},
+    } icons[] = {{runAct_, Kind::Start},
+                 {debugAct_, Kind::Debug},
+                 {resumeAct_, Kind::Continue},
+                 {startAct_, continues ? Kind::Continue : Kind::Debug},
                  {pauseAct_, Kind::Pause},
                  {stopAct_, Kind::Stop},
                  {overAct_, Kind::StepOver},
@@ -550,7 +587,11 @@ void MainWindow::applyToolIcons() {
         if (t.endsWith(QLatin1String("..."))) t.chop(3);
         const QString key = i.a->shortcut().toString(QKeySequence::NativeText);
         if (i.a == runInTermAct_) continue;  // keeps its own, longer tooltip
-        i.a->setToolTip(key.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, key));
+        // Resume has no key of its own off the Mac; F5 does it there.
+        const QString shown = key.isEmpty() && i.a == resumeAct_
+                                  ? startAct_->shortcut().toString(QKeySequence::NativeText)
+                                  : key;
+        i.a->setToolTip(shown.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, shown));
     }
 }
 
@@ -629,23 +670,14 @@ void MainWindow::buildDocks() {
     QDockWidget *watchDock = dock(tr("Watch"), "watchDock", watchBox, Qt::RightDockWidgetArea);
     QDockWidget *stackDock = dock(tr("Call Stack"), "callStackDock", stack_, Qt::RightDockWidgetArea);
 
-    consoleBox_ = new QWidget(this);
-    consoleBox_->setObjectName("consoleTab");
-    auto *cl = new QVBoxLayout(consoleBox_);
-    cl->setContentsMargins(0, 0, 0, 0);
-    cl->setSpacing(2);
-    console_ = new QPlainTextEdit(consoleBox_);
+    // Messages: what anydebugqt itself has to say (settings, the language
+    // server, files it could not open). A program's output goes to its own
+    // run tab.
+    console_ = new QPlainTextEdit(this);
     console_->setObjectName("console");
     console_->setReadOnly(true);
     console_->setFont(mono);
     console_->setMaximumBlockCount(20000);
-    replInput_ = new QLineEdit(consoleBox_);
-    replInput_->setObjectName("repl");
-    replInput_->setFont(mono);
-    replInput_->setPlaceholderText(tr("Evaluate in the selected frame (while paused)"));
-    connect(replInput_, &QLineEdit::returnPressed, this, &MainWindow::runRepl);
-    cl->addWidget(console_);
-    cl->addWidget(replInput_);
 
     debugLog_ = new QPlainTextEdit(this);
     debugLog_->setObjectName("debugLog");
@@ -662,7 +694,7 @@ void MainWindow::buildDocks() {
     panel_->setDocumentMode(true);
     panel_->setTabsClosable(true);
     panel_->setMovable(false);
-    panel_->addTab(consoleBox_, tr("Console"));
+    panel_->addTab(console_, tr("Messages"));
     if (QWidget *b = panel_->tabBar()->tabButton(0, QTabBar::RightSide)) b->hide();
     panel_->tabBar()->setTabButton(0, QTabBar::RightSide, nullptr);
 
@@ -701,7 +733,12 @@ void MainWindow::buildDocks() {
     connect(plus, &QToolButton::clicked, this, [this] { newTerminal(); });
     panel_->setCornerWidget(plus, Qt::TopRightCorner);
     connect(panel_, &QTabWidget::tabCloseRequested, this, &MainWindow::closePanelTab);
-    QDockWidget *panelDock = dock(tr("Console"), "consoleDock", panel_, Qt::BottomDockWidgetArea);
+    // Bringing a run's tab forward (its output or its terminal) selects that
+    // run, as clicking a session's tab in PyCharm's Debug window does.
+    connect(panel_, &QTabWidget::currentChanged, this, [this](int i) {
+        if (RunInstance *inst = runForWidget(panel_->widget(i))) selectRun(inst);
+    });
+    QDockWidget *panelDock = dock(tr("Output"), "consoleDock", panel_, Qt::BottomDockWidgetArea);
     panelDock->toggleViewAction()->setText(tr("Bottom Panel"));
 
     tree_ = new ProjectTree(this);
@@ -714,6 +751,7 @@ void MainWindow::buildDocks() {
         openPath(p);
     });
     connect(tree_, &ProjectTree::debugRequested, this, &MainWindow::debugFile);
+    connect(tree_, &ProjectTree::runRequested, this, &MainWindow::runFile);
     connect(tree_, &ProjectTree::pathRenamed, this, &MainWindow::onPathRenamed);
     connect(tree_, &ProjectTree::pathRemoved, this, &MainWindow::onPathRemoved);
     connect(tree_, &ProjectTree::errorOccurred, this, [this](const QString &m) {
@@ -794,15 +832,12 @@ void MainWindow::updatePythonPlaceholder() {
 }
 
 void MainWindow::setTrafficLogging(bool on) {
-    disconnect(trafficConn_);
+    // The runs' DAP traffic is connected once per session (wireEngines())
+    // and checks the action as it goes; debugpy's own log directory is read
+    // at each start.
     disconnect(lspTrafficConn_);
     const int logIndex = panel_->indexOf(debugLog_);
     if (on) {
-        trafficConn_ = connect(session_.client(), &DapClient::traffic, this,
-                               [this](bool out, const QByteArray &json) {
-                                   appendLog(QString::fromUtf8(out ? ">>> " : "<<< ") +
-                                             QString::fromUtf8(json) + "\n");
-                               });
         if (logIndex < 0)
             panel_->insertTab(panel_->indexOf(problems_) + 1, debugLog_, tr("Debugger Log"));
         lspTrafficConn_ = connect(lang_.client(), &LspClient::traffic, this,
@@ -810,14 +845,8 @@ void MainWindow::setTrafficLogging(bool on) {
                                       appendLog(QString::fromUtf8(out ? "LSP >>> " : "LSP <<< ") +
                                                 QString::fromUtf8(json) + "\n");
                                   });
-        // AppLocalDataLocation: ~/Library/Application Support/anydebugqt on a
-        // Mac, ~/.local/share/anydebugqt on Linux. Read on the next Start.
-        session_.setDebugpyLogDir(
-            QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
-            "/debugpy-logs");
     } else {
         if (logIndex >= 0) panel_->removeTab(logIndex);  // kept, with its text
-        session_.setDebugpyLogDir(QString());
     }
     saveSettings();
 }
@@ -838,7 +867,7 @@ void MainWindow::closeEvent(QCloseEvent *e) {
             return;
         }
     }
-    session_.stop();
+    stopAll();
     for (TerminalTab *t : terminals()) t->terminate();
     QSettings s("anydebugqt", "anydebugqt");
     s.setValue("geometry", saveGeometry());
@@ -971,8 +1000,8 @@ void MainWindow::forceCloseEditor(EditorWidget *ed) {
     lang_.removeEditor(ed);
     assist_->detach(ed);
     diagBands_.remove(ed);
-    // Its breakpoints go with it, on the adapter too.
-    session_.setBreakpoints(path, {});
+    // Its breakpoints go with it, on every adapter too.
+    for (DebugSession *d : liveDebugSessions()) d->setBreakpoints(path, {});
     if (index >= 0) tabs_->removeTab(index);
     ed->deleteLater();
     updateActions();
@@ -1009,8 +1038,8 @@ void MainWindow::openFolderDialog() {
 }
 
 bool MainWindow::openProject(const QString &dir) {
-    if (session_.state() != DebugSession::State::Idle) {
-        statusBar()->showMessage(tr("Stop the current run first"), 5000);
+    if (isRunning()) {
+        statusBar()->showMessage(tr("Stop the running programs first"), 5000);
         return false;
     }
     const QString root = DebugSession::normalizePath(dir);
@@ -1055,8 +1084,8 @@ bool MainWindow::openProject(const QString &dir) {
 
 bool MainWindow::closeProject() {
     if (!project_) return true;
-    if (session_.state() != DebugSession::State::Idle) {
-        statusBar()->showMessage(tr("Stop the current run first"), 5000);
+    if (isRunning()) {
+        statusBar()->showMessage(tr("Stop the running programs first"), 5000);
         return false;
     }
     saveSettings();  // with the tabs still open, so they come back next time
@@ -1158,7 +1187,7 @@ void MainWindow::onPathRenamed(const QString &from, const QString &to) {
         fileWatch_.unwatch(m.first);
         fileWatch_.watch(newKey);
         lang_.renameEditor(m.second, newKey);
-        session_.setBreakpoints(m.first, {});
+        for (DebugSession *d : liveDebugSessions()) d->setBreakpoints(m.first, {});
         const int i = tabs_->indexOf(m.second);
         if (i >= 0) tabs_->setTabToolTip(i, newKey);
         updateTabLabel(m.second);
@@ -1225,11 +1254,12 @@ void MainWindow::flushBreakpoints() {
         if (path.isEmpty()) continue;
         QVector<int> lines;
         for (int r : breakpointLines(ed)) lines << r + 1;
-        // Only the set of lines matters to the adapter. Sending an unchanged
-        // set again (an edit moved no breakpoint, or an execution arrow came
-        // and went) is harmless but noisy in a protocol log, so skip it.
-        if (session_.breakpoints().value(path) == lines) continue;
-        session_.setBreakpoints(path, lines);
+        // To every debug run. Only the set of lines matters to an adapter.
+        // Sending an unchanged set again (an edit moved no breakpoint, or an
+        // execution arrow came and went) is harmless but noisy in a protocol
+        // log, so skip it. Runs that are not going get theirs at their start.
+        for (DebugSession *d : liveDebugSessions())
+            if (d->breakpoints().value(path) != lines) d->setBreakpoints(path, lines);
     }
 }
 
@@ -1283,24 +1313,35 @@ void MainWindow::resetBreakpointKinds() {
 
 // --- running ---------------------------------------------------------------
 
-void MainWindow::startOrContinue() {
-    if (session_.state() == DebugSession::State::Stopped) {
-        session_.resume();
-        return;
+QString MainWindow::selectedKey() const {
+    if (project_) {
+        const int i = project_->runIndex(project_->currentRun);
+        if (i >= 0) return project_->runConfigs[i].name;
     }
-    if (session_.state() != DebugSession::State::Idle) return;
+    // Current File: in a project Start turns it into a configuration, named
+    // as ensureRunConfig() would name it; without one the key is the path.
     EditorWidget *ed = currentEditor();
+    if (!ed) return QString();
+    if (project_) {
+        for (const Project::RunConfig &c : std::as_const(project_->runConfigs))
+            if (DebugSession::normalizePath(c.script) == pathOf(ed)) return c.name;
+        return QString();
+    }
+    return pathOf(ed);
+}
 
+bool MainWindow::resolveTarget(Target *t) {
+    EditorWidget *ed = currentEditor();
     // What to run. With a project, the selected configuration; Current File
     // runs the tab in front and makes it the selection, as PyCharm does, so
-    // the next Start runs it again from whatever tab is in front then.
+    // the next start runs it again from whatever tab is in front then.
     std::optional<Project::RunConfig> config;
     if (project_) {
         storeArgs();
         if (project_->runIndex(project_->currentRun) < 0) {
             if (!ed) {
-                statusBar()->showMessage(tr("Open a Python file to debug"), 5000);
-                return;
+                statusBar()->showMessage(tr("Open a Python file to run"), 5000);
+                return false;
             }
             const int i = project_->ensureRunConfig(pathOf(ed), argsEdit_->text());
             selectRunConfig(project_->runConfigs[i].name);
@@ -1311,72 +1352,368 @@ void MainWindow::startOrContinue() {
                                   .arg(config->name, QDir::toNativeSeparators(config->script));
             appendConsole(tr("[anydebugqt] %1\n").arg(m), true);
             statusBar()->showMessage(m, 8000);
-            return;
+            return false;
         }
     } else if (!ed) {
-        statusBar()->showMessage(tr("Open a Python file to debug"), 5000);
-        return;
+        statusBar()->showMessage(tr("Open a Python file to run"), 5000);
+        return false;
     }
 
-    // Run what is on screen. debugpy reads the file from disk, and a
+    // Run what is on screen. Python reads the file from disk, and a
     // breakpoint on a line that only exists in the buffer would never bind.
     for (EditorWidget *e : std::as_const(editors_))
-        if (e->isModified() && !saveEditor(e)) return;
+        if (e->isModified() && !saveEditor(e)) return false;
 
-    for (auto it = editors_.cbegin(); it != editors_.cend(); ++it) {
-        QVector<int> lines;
-        for (int r : breakpointLines(it.value())) lines << r + 1;
-        session_.setBreakpoints(it.key(), lines);
-    }
-    bpDirty_.clear();
-    // The cursor out of Python and Args before they turn read-only, so no
-    // half-finished edit or input-method composition is left open in them.
-    if (QWidget *f = QApplication::focusWidget(); (f == pythonEdit_ || f == argsEdit_) && ed)
-        ed->setFocus(Qt::OtherFocusReason);
-    runPython_ = pythonEdit_->text();
-    runArgs_ = argsEdit_->text();
-    runFieldsSet_ = true;
-
-    QString python = pythonEdit_->text().trimmed();
-    QString cwd;
-    QString script;
-    QString args = argsEdit_->text();
+    t->python = pythonEdit_->text().trimmed();
+    t->args = argsEdit_->text();
+    t->cwd.clear();
     if (project_) {
         saveSettings();  // the fields as typed, into project.json
-        python = project_->effectivePython(*config);
-        cwd = project_->effectiveCwd(*config);
-        script = config->script;
-        args = config->args;
+        t->python = project_->effectivePython(*config);
+        t->cwd = project_->effectiveCwd(*config);
+        t->script = config->script;
+        t->args = config->args;
+        t->key = config->name;
+        t->title = config->name;
     } else {
-        script = pathOf(ed);
+        t->script = pathOf(ed);
+        t->key = t->script;
+        t->title = QFileInfo(t->script).fileName();
     }
-    session_.setPython(python.isEmpty() ? defaultPython_ : python);
-    session_.setToolsPython(settings_.toolsPython());
-    session_.setRunInTerminal(runInTermAct_->isChecked());
-    session_.setJustMyCode(!stepIntoLibAct_->isChecked());
-    runScript_ = script;
-    panel_->setCurrentWidget(consoleBox_);
-    appendConsole(tr("\n--- %1 %2\n")
-                      .arg(config ? config->name : QFileInfo(script).fileName(), args),
-                  false);
-    session_.start(script, QProcess::splitCommand(args), cwd);
+    if (t->python.isEmpty()) t->python = defaultPython_;
+    return true;
+}
+
+QString MainWindow::targetTitle() const {
+    if (project_) {
+        const int i = project_->runIndex(project_->currentRun);
+        if (i >= 0) return project_->runConfigs[i].name;
+    }
+    EditorWidget *ed = currentEditor();
+    return ed ? QFileInfo(pathOf(ed)).fileName() : QString();
+}
+
+bool MainWindow::startContinues() const {
+    // Continue only the run the toolbar's box is showing. With another
+    // configuration chosen there, the button debugs that one, so a second
+    // debug run can start while the first is paused. Without a project the
+    // box always says Current File, and a paused run is continued.
+    if (!pausedSession()) return false;
+    return !project_ || selectedKey() == current_->key();
+}
+
+void MainWindow::startOrContinue() {
+    if (startContinues()) {
+        pausedSession()->resume();
+        return;
+    }
+    launch(RunInstance::Mode::Debug);
+}
+
+void MainWindow::launch(RunInstance::Mode mode) {
+    Target t;
+    if (!resolveTarget(&t)) return;
+    RunInstance *inst = runFor(t.key);
+    if (inst && inst->isActive()) {
+        // One instance per configuration, as PyCharm's default: starting it
+        // again means stop, then start.
+        if (!confirmRerun_ || !confirmRerun_(t.title)) return;
+        QPointer<RunInstance> guard(inst);
+        auto conn = std::make_shared<QMetaObject::Connection>();
+        *conn = connect(inst, &RunInstance::terminated, this, [this, guard, conn, mode, t] {
+            disconnect(*conn);
+            // After the terminated handlers have run, so the old run is over
+            // in every view before the new one starts.
+            QTimer::singleShot(0, this, [this, guard, mode, t] {
+                if (guard && !guard->closing && !guard->isActive()) startRun(guard, mode, t);
+            });
+        });
+        inst->stop();
+        return;
+    }
+    if (!inst) inst = createRun(t.key, t.title);
+    startRun(inst, mode, t);
+}
+
+RunInstance *MainWindow::createRun(const QString &key, const QString &title) {
+    auto *inst = new RunInstance(key, title, this);
+    runs_ << inst;
+
+    const QFont mono = terminalFont();
+    inst->box = new QWidget(panel_);
+    inst->box->setObjectName("runTab");
+    auto *l = new QVBoxLayout(inst->box);
+    l->setContentsMargins(0, 0, 0, 0);
+    l->setSpacing(2);
+    inst->console = new QPlainTextEdit(inst->box);
+    inst->console->setObjectName("runConsole");
+    inst->console->setReadOnly(true);
+    inst->console->setFont(mono);
+    inst->console->setMaximumBlockCount(20000);
+    inst->repl = new QLineEdit(inst->box);
+    inst->repl->setObjectName("repl");
+    inst->repl->setFont(mono);
+    inst->repl->setPlaceholderText(tr("Evaluate in the selected frame (while paused)"));
+    inst->repl->hide();  // a Debug run's
+    l->addWidget(inst->console);
+    l->addWidget(inst->repl);
+    connect(inst->repl, &QLineEdit::returnPressed, this, [this, inst] { runRepl(inst); });
+    {
+        // Added without selecting it: startRun() does that once the run is
+        // configured, so the panes never follow a run that has not started.
+        const QSignalBlocker block(panel_);
+        const int idx = panel_->addTab(inst->box, title);
+        panel_->setTabToolTip(idx, key);
+    }
+
+    connect(inst, &RunInstance::stateChanged, this,
+            [this, inst](DebugSession::State s) { onRunState(inst, s); });
+    connect(inst, &RunInstance::output, this, [this, inst](const QString &text, bool isError) {
+        appendRun(inst, text, isError);
+        // The selected program's stderr is worth seeing even with a terminal
+        // in front. Another run's is not a reason to take the panel away.
+        if (isError && inst == current_ && panel_->currentWidget() != inst->box)
+            panel_->setCurrentWidget(inst->box);
+    });
+    connect(inst, &RunInstance::errorOccurred, this, [this, inst](const QString &m) {
+        appendRun(inst, tr("[anydebugqt] %1\n").arg(m), true);
+        statusBar()->showMessage(tr("%1: %2").arg(inst->title(), m), 8000);
+    });
+    connect(inst, &RunInstance::terminated, this,
+            [this, inst](int code, bool killed) { onTerminated(inst, code, killed); });
+    return inst;
+}
+
+void MainWindow::wireEngines(RunInstance *inst) {
+    // Each engine once, the first time it is made.
+    if (DebugSession *d = inst->anyDebugSession(); d && !d->property("wired").toBool()) {
+        d->setProperty("wired", true);
+        connect(d, &DebugSession::stopped, this,
+                [this, inst](const QString &r, const QString &desc,
+                             const QVector<DebugSession::StackFrame> &f) {
+                    onStopped(inst, r, desc, f);
+                });
+        connect(d, &DebugSession::resumed, this, [this, inst] { onResumed(inst); });
+        connect(d, &DebugSession::breakpointsUpdated, this, &MainWindow::onBreakpointsUpdated);
+        d->setTerminalLauncher([this, inst](const QStringList &args, const QString &cwd,
+                                            const QStringList &env, const QString &,
+                                            QString *error) {
+            return launchInTerminal(inst, args, cwd, env, error) != nullptr;
+        });
+        // Read as each message passes, so turning logging on or off reaches
+        // runs already going. With more than one run, each line says whose.
+        connect(d->client(), &DapClient::traffic, this,
+                [this, inst](bool out, const QByteArray &json) {
+                    if (!trafficAct_->isChecked()) return;
+                    QString prefix = QString::fromUtf8(out ? ">>> " : "<<< ");
+                    if (runs_.size() > 1) prefix = QStringLiteral("[%1] ").arg(inst->title()) + prefix;
+                    appendLog(prefix + QString::fromUtf8(json) + "\n");
+                });
+    }
+    if (RunProcess *r = inst->runProcess(); r && !r->property("wired").toBool()) {
+        r->setProperty("wired", true);
+        r->setTerminalLauncher([this, inst](const QStringList &args, const QString &cwd,
+                                            const QStringList &env, const QString &,
+                                            QString *error) {
+            return launchInTerminal(inst, args, cwd, env, error);
+        });
+    }
+}
+
+void MainWindow::startRun(RunInstance *inst, RunInstance::Mode mode, const Target &t) {
+    inst->prepare(mode);
+    wireEngines(inst);
+    inst->setTitle(t.title);
+    inst->repl->setVisible(mode == RunInstance::Mode::Debug);
+
+    if (DebugSession *d = inst->debugSession()) {
+        // Every open file's breakpoints, as they are now. Later changes reach
+        // it through flushBreakpoints(), with every other debug run's.
+        for (auto it = editors_.cbegin(); it != editors_.cend(); ++it) {
+            QVector<int> lines;
+            for (int r : breakpointLines(it.value())) lines << r + 1;
+            d->setBreakpoints(it.key(), lines);
+        }
+        d->setPython(t.python);
+        d->setToolsPython(settings_.toolsPython());
+        d->setRunInTerminal(runInTermAct_->isChecked());
+        d->setJustMyCode(!stepIntoLibAct_->isChecked());
+        d->setExceptionFilters(raisedAct_->isChecked() ? QStringList{"raised", "uncaught"}
+                                                       : QStringList{"uncaught"});
+        // AppLocalDataLocation: ~/Library/Application Support/anydebugqt on a
+        // Mac, ~/.local/share/anydebugqt on Linux.
+        d->setDebugpyLogDir(trafficAct_->isChecked()
+                                ? QStandardPaths::writableLocation(
+                                      QStandardPaths::AppLocalDataLocation) +
+                                      "/debugpy-logs"
+                                : QString());
+    } else if (RunProcess *r = inst->runProcess()) {
+        r->setPython(t.python);
+        r->setRunInTerminal(runInTermAct_->isChecked());
+    }
+
+    // The cursor out of Python and Args before they turn read-only, so no
+    // half-finished edit or input-method composition is left open in them.
+    if (QWidget *f = QApplication::focusWidget(); f == pythonEdit_ || f == argsEdit_)
+        if (EditorWidget *ed = currentEditor()) ed->setFocus(Qt::OtherFocusReason);
+    inst->startPython = pythonEdit_->text();
+    inst->startArgs = argsEdit_->text();
+    inst->fieldsSet = true;
+
+    const int idx = panel_->indexOf(inst->box);
+    if (idx >= 0) panel_->setTabToolTip(idx, QDir::toNativeSeparators(t.script));
+    selectRun(inst);
+    appendRun(inst,
+              tr("\n--- %1 %2 %3\n")
+                  .arg(mode == RunInstance::Mode::Debug ? tr("debug") : tr("run"), t.title, t.args),
+              false);
+    inst->start(t.script, QProcess::splitCommand(t.args), t.cwd);
+    updateRunTab(inst);
 }
 
 void MainWindow::debugFile(const QString &path) {
-    if (session_.state() != DebugSession::State::Idle) {
-        statusBar()->showMessage(tr("Stop the current run first"), 5000);
-        return;
-    }
     if (!openPath(path)) return;
     if (project_) {
         storeArgs();
         const int i = project_->ensureRunConfig(DebugSession::normalizePath(path), QString());
         selectRunConfig(project_->runConfigs[i].name);
     }
-    startOrContinue();
+    launch(RunInstance::Mode::Debug);
+}
+
+void MainWindow::runFile(const QString &path) {
+    if (!openPath(path)) return;
+    if (project_) {
+        storeArgs();
+        const int i = project_->ensureRunConfig(DebugSession::normalizePath(path), QString());
+        selectRunConfig(project_->runConfigs[i].name);
+    }
+    launch(RunInstance::Mode::Run);
+}
+
+RunInstance *MainWindow::runFor(const QString &key) const {
+    if (key.isEmpty()) return nullptr;
+    for (RunInstance *inst : runs_)
+        if (inst->key() == key && !inst->closing) return inst;
+    return nullptr;
+}
+
+RunInstance *MainWindow::runForWidget(QWidget *w) const {
+    if (!w) return nullptr;
+    for (RunInstance *inst : runs_)
+        if (!inst->closing && (w == inst->box || w == inst->terminal.data())) return inst;
+    return nullptr;
+}
+
+bool MainWindow::isRunning() const { return activeRunCount() > 0; }
+
+int MainWindow::activeRunCount() const {
+    int n = 0;
+    for (RunInstance *inst : runs_)
+        if (inst->isActive()) ++n;
+    return n;
+}
+
+QList<DebugSession *> MainWindow::liveDebugSessions() const {
+    QList<DebugSession *> out;
+    for (RunInstance *inst : runs_)
+        if (DebugSession *d = inst->debugSession(); d && d->isActive()) out << d;
+    return out;
+}
+
+void MainWindow::selectRun(RunInstance *inst) {
+    if (inst && inst->closing) inst = nullptr;
+    if (inst != current_) {
+        if (current_) current_->selectedFrame = std::max(0, stack_->currentRow());
+        clearExecution();
+        clearPausedViews();
+        current_ = inst;
+        // The box shows the selected run's configuration, so Debug, Run and
+        // Args all mean the run being looked at.
+        if (inst && project_ && project_->runIndex(inst->key()) >= 0 &&
+            project_->currentRun != inst->key())
+            selectRunConfig(inst->key());
+        if (inst && inst->debugSession() &&
+            inst->debugSession()->state() == DebugSession::State::Stopped && !inst->frames.isEmpty())
+            showPaused(inst);
+        // The other run's Evaluate result means nothing here.
+        if (evalDialog_) evalDialog_->resultTree()->clear();
+    }
+    if (inst && inst->box && panel_->currentWidget() != inst->box &&
+        panel_->currentWidget() != inst->terminal.data())
+        panel_->setCurrentWidget(inst->box);
+    applyToolIcons();
+    updateStateLabel();
+    updateActions();
+    updateTitle();
+}
+
+void MainWindow::removeRun(RunInstance *inst) {
+    if (!inst) return;
+    if (inst == current_) {
+        clearExecution();
+        clearPausedViews();
+        current_ = nullptr;
+    }
+    runs_.removeAll(inst);
+    const int i = panel_->indexOf(inst->box);
+    if (i >= 0) panel_->removeTab(i);
+    inst->disconnect(this);
+    if (DebugSession *d = inst->anyDebugSession()) d->disconnect(this);
+    if (inst->box) inst->box->deleteLater();
+    inst->deleteLater();
+    // The run tab that comes forward in its place selects its run; with none,
+    // the most recent run still there.
+    if (!current_) {
+        RunInstance *next = runForWidget(panel_->currentWidget());
+        if (!next && !runs_.isEmpty()) next = runs_.last();
+        if (next) {
+            const QSignalBlocker block(panel_);  // keep the tab the user is on
+            selectRun(next);
+        }
+    }
+    updateStateLabel();
+    updateActions();
+    updateTitle();
+}
+
+void MainWindow::updateRunTab(RunInstance *inst) {
+    const int i = panel_->indexOf(inst->box);
+    if (i < 0) return;
+    using toolicons::Kind;
+    const auto s = inst->state();
+    QIcon icon;
+    if (s == DebugSession::State::Stopped)
+        icon = toolicons::icon(Kind::Pause, dark_);
+    else
+        icon = toolicons::icon(inst->isDebug() ? Kind::Debug : Kind::Start, dark_);
+    if (s == DebugSession::State::Idle)
+        // Greyed: there, with its output, but not running.
+        icon = QIcon(icon.pixmap(QSize(16, 16), devicePixelRatioF(), QIcon::Disabled));
+    panel_->setTabIcon(i, icon);
+    panel_->setTabText(i, inst->title());
+}
+
+void MainWindow::rebuildStopMenu() {
+    stopMenu_->clear();
+    for (RunInstance *inst : std::as_const(runs_)) {
+        if (!inst->isActive()) continue;
+        QAction *a = stopMenu_->addAction(tr("Stop '%1'").arg(inst->title()), this,
+                                          [inst] { inst->stop(); });
+        a->setIcon(toolicons::icon(inst->isDebug() ? toolicons::Kind::Debug
+                                                   : toolicons::Kind::Start,
+                                   dark_));
+    }
+    if (stopMenu_->isEmpty()) {
+        stopMenu_->addAction(tr("(nothing running)"))->setEnabled(false);
+        return;
+    }
+    stopMenu_->addSeparator();
+    stopMenu_->addAction(stopAllAct_);
 }
 
 void MainWindow::rebuildRunCombo() {
+
     const QSignalBlocker block(runCombo_);
     runCombo_->clear();
     if (project_) {
@@ -1434,7 +1771,7 @@ void MainWindow::selectRunConfig(const QString &name) {
 }
 
 bool MainWindow::editRunConfigs() {
-    if (!project_ || session_.state() != DebugSession::State::Idle) return false;
+    if (!project_) return false;
     storeArgs();
     EditorWidget *ed = currentEditor();
     const QString newScript =
@@ -1456,60 +1793,100 @@ bool MainWindow::editRunConfigs() {
 }
 
 void MainWindow::stopDebugging() {
-    if (session_.isActive()) runStopped_ = true;
-    session_.stop();
+    RunInstance *target = current_ && current_->isActive() ? current_.data() : nullptr;
+    if (!target && activeRunCount() == 1)
+        for (RunInstance *inst : std::as_const(runs_))
+            if (inst->isActive()) target = inst;
+    if (target) target->stop();
 }
 
-void MainWindow::onStateChanged(DebugSession::State s) {
-    if (s == DebugSession::State::Idle && runFieldsSet_) {
-        runFieldsSet_ = false;
-        const auto check = [this](QLineEdit *f, const QString &was, const char *name) {
-            if (f->text() == was) return;
-            appendConsole(tr("[anydebugqt] %1 changed during the run (\"%2\" became \"%3\"); "
+void MainWindow::stopAll() {
+    for (RunInstance *inst : std::as_const(runs_)) inst->stop();
+}
+
+void MainWindow::onRunState(RunInstance *inst, DebugSession::State s) {
+    if (s == DebugSession::State::Idle && inst->fieldsSet) {
+        inst->fieldsSet = false;
+        // The fields are read-only while their configuration runs. If they
+        // changed anyway, put them back -- but only while they still show
+        // this run's configuration; another's are not this run's to touch.
+        if (selectedKey() == inst->key()) {
+            const auto check = [this, inst](QLineEdit *f, const QString &was, const char *name) {
+                if (f->text() == was) return;
+                appendRun(inst,
+                          tr("[anydebugqt] %1 changed during the run (\"%2\" became \"%3\"); "
                              "put back\n")
                               .arg(QLatin1String(name), was, f->text()),
                           true);
-            f->setText(was);
-        };
-        check(pythonEdit_, runPython_, "Python");
-        check(argsEdit_, runArgs_, "Args");
-        saveSettings();
+                f->setText(was);
+            };
+            check(pythonEdit_, inst->startPython, "Python");
+            check(argsEdit_, inst->startArgs, "Args");
+            saveSettings();
+        }
     }
-    static const char *names[] = {"Idle", "Starting", "Running", "Paused"};
-    stateLabel_->setText(tr(names[static_cast<int>(s)]));
+    updateRunTab(inst);
+    if (inst == current_) applyToolIcons();
+    updateStateLabel();
     updateActions();
     updateTitle();
 }
 
+void MainWindow::updateStateLabel() {
+    static const char *names[] = {"Idle", "Starting", "Running", "Paused"};
+    const RunInstance *cur = current_;
+    QString t = tr(names[static_cast<int>(cur ? cur->state() : DebugSession::State::Idle)]);
+    if (cur) t = QStringLiteral("%1: %2").arg(cur->title(), t);
+    const int others = activeRunCount() - (cur && cur->isActive() ? 1 : 0);
+    if (others > 0) t += tr(" (+%1 running)").arg(others);
+    stateLabel_->setText(t);
+}
+
 void MainWindow::updateActions() {
-    const auto s = session_.state();
-    const bool idle = s == DebugSession::State::Idle;
+    const RunInstance *cur = current_;
+    const DebugSession *d = session();
+    const auto s = d ? d->state() : DebugSession::State::Idle;
     const bool paused = s == DebugSession::State::Stopped;
+    const bool continues = startContinues();
+    const bool any = isRunning();
     const bool haveTarget =
         currentEditor() || (project_ && project_->runIndex(project_->currentRun) >= 0);
-    startAct_->setEnabled((idle && haveTarget) || paused);
-    const QString startText = paused ? tr("&Continue") : tr("&Start");
-    if (startAct_->text() != startText) {
+    startAct_->setEnabled(haveTarget || continues);
+    runAct_->setEnabled(haveTarget);
+    debugAct_->setEnabled(haveTarget);
+    resumeAct_->setEnabled(paused);
+    // Run 'name' and Debug 'name', as PyCharm's menu says what they start.
+    const QString title = targetTitle();
+    const QString runText = title.isEmpty() ? tr("&Run") : tr("&Run '%1'").arg(title);
+    const QString debugText = title.isEmpty() ? tr("&Debug") : tr("&Debug '%1'").arg(title);
+    const QString startText = continues ? tr("&Continue") : tr("&Debug");
+    if (startAct_->text() != startText || runAct_->text() != runText ||
+        debugAct_->text() != debugText) {
         startAct_->setText(startText);
-        applyToolIcons();  // the triangle becomes Resume's, and the tooltip follows
+        runAct_->setText(runText);
+        debugAct_->setText(debugText);
+        applyToolIcons();  // F5's icon and every tooltip follow
     }
-    stopAct_->setEnabled(!idle);
+    stopAct_->setEnabled((cur && cur->isActive()) || activeRunCount() == 1);
+    stopAllAct_->setEnabled(any);
     pauseAct_->setEnabled(s == DebugSession::State::Running);
     for (QAction *a : {overAct_, intoAct_, outAct_, evalAct_}) a->setEnabled(paused);
     bpAct_->setEnabled(currentEditor() != nullptr);
-    // Read-only rather than disabled during a run. Disabling a field that has
-    // the cursor makes Qt move focus and, on macOS, reset the input method,
-    // and a field that is merely read-only keeps its text out of all that.
-    runInTermAct_->setEnabled(idle);  // read at start; a mid-run change would mislead
-    stepIntoLibAct_->setEnabled(idle);  // likewise: justMyCode is a launch setting
-    pythonEdit_->setReadOnly(!idle);
-    argsEdit_->setReadOnly(!idle);
-    if (runCombo_) runCombo_->setEnabled(idle && project_);
-    if (editRunAct_) editRunAct_->setEnabled(idle && project_);
-    // Switching projects mid-run would take the run's files away from it.
-    openFolderAct_->setEnabled(idle);
-    closeProjectAct_->setEnabled(idle && project_);
-    recentMenu_->setEnabled(idle);
+    // Read-only rather than disabled while their configuration runs.
+    // Disabling a field that has the cursor makes Qt move focus and, on
+    // macOS, reset the input method, and a field that is merely read-only
+    // keeps its text out of all that. Another configuration's run leaves
+    // them editable: they are not its settings.
+    const RunInstance *target = runFor(selectedKey());
+    const bool targetRunning = target && target->isActive();
+    pythonEdit_->setReadOnly(targetRunning || (!project_ && any));
+    argsEdit_->setReadOnly(targetRunning);
+    if (runCombo_) runCombo_->setEnabled(project_ != nullptr);
+    if (editRunAct_) editRunAct_->setEnabled(project_ != nullptr);
+    // Switching projects mid-run would take the runs' files away from them.
+    openFolderAct_->setEnabled(!any);
+    closeProjectAct_->setEnabled(!any && project_);
+    recentMenu_->setEnabled(!any);
 }
 
 void MainWindow::updateTitle() {
@@ -1517,19 +1894,46 @@ void MainWindow::updateTitle() {
     if (project_) t = project_->name() + " - " + t;
     if (EditorWidget *ed = currentEditor())
         t = QFileInfo(pathOf(ed)).fileName() + (ed->isModified() ? " *" : "") + " - " + t;
-    if (session_.state() == DebugSession::State::Stopped) t += tr(" [paused]");
-    else if (session_.state() != DebugSession::State::Idle) t += tr(" [running]");
+    const auto s = current_ ? current_->state() : DebugSession::State::Idle;
+    if (s == DebugSession::State::Stopped) t += tr(" [paused]");
+    else if (s != DebugSession::State::Idle) t += tr(" [running]");
     setWindowTitle(t);
 }
 
-void MainWindow::onStopped(const QString &reason, const QString &description,
+void MainWindow::onStopped(RunInstance *inst, const QString &reason, const QString &description,
                            const QVector<DebugSession::StackFrame> &frames) {
-    frames_ = frames;
+    inst->frames = frames;
+    inst->selectedFrame = 0;
     QString msg = tr("Paused: %1").arg(reason);
     if (!description.isEmpty() && description != reason) msg += " - " + description;
-    statusBar()->showMessage(msg);
-    if (reason == "exception") appendConsole(msg + "\n", true);
+    if (reason == "exception") appendRun(inst, msg + "\n", true);
+    updateRunTab(inst);
+    // A run that pauses takes the panes, as in PyCharm, unless the one
+    // selected now is paused too: that one is being looked at, so this one
+    // only says so.
+    const bool keepCurrent = current_ && current_ != inst && current_->debugSession() &&
+                             current_->debugSession()->state() == DebugSession::State::Stopped;
+    if (keepCurrent) {
+        statusBar()->showMessage(tr("%1 paused too: %2").arg(inst->title(), msg), 8000);
+        updateStateLabel();
+        return;
+    }
+    if (inst != current_) {
+        selectRun(inst);  // shows its frames
+    } else {
+        clearExecution();
+        clearPausedViews();
+        showPaused(inst);
+    }
+    statusBar()->showMessage(runs_.size() > 1 ? QStringLiteral("%1: %2").arg(inst->title(), msg)
+                                              : msg);
+    raise();
+    activateWindow();
+}
 
+void MainWindow::showPaused(RunInstance *inst) {
+    const auto &frames = inst->frames;
+    frames_ = frames;
     {
         const QSignalBlocker block(stack_);
         stack_->clear();
@@ -1549,29 +1953,47 @@ void MainWindow::onStopped(const QString &reason, const QString &description,
             }
             item->setToolTip(f.path);
         }
-        if (!frames.isEmpty()) stack_->setCurrentRow(0);  // blocked: no selectFrame
     }
-    if (!frames.isEmpty()) selectFrame(0);
-    raise();
-    activateWindow();
+    if (frames.isEmpty()) return;
+    const int row = std::clamp(inst->selectedFrame, 0, int(frames.size()) - 1);
+    {
+        const QSignalBlocker block(stack_);
+        stack_->setCurrentRow(row);  // blocked: selectFrame below, once
+    }
+    selectFrame(row);
 }
 
-void MainWindow::onResumed() {
+void MainWindow::onResumed(RunInstance *inst) {
+    inst->frames.clear();
+    updateRunTab(inst);
+    if (inst != current_) return;
     clearExecution();
     clearPausedViews();
     statusBar()->clearMessage();
 }
 
-void MainWindow::onTerminated(int exitCode, bool killed) {
-    clearExecution();
-    clearPausedViews();
-    resetBreakpointKinds();
+void MainWindow::onTerminated(RunInstance *inst, int exitCode, bool killed) {
+    inst->frames.clear();
+    if (inst == current_) {
+        clearExecution();
+        clearPausedViews();
+    }
+    // Unverified dots go back to plain ones once no debugger is left to say.
+    if (liveDebugSessions().isEmpty()) resetBreakpointKinds();
+    if (inst->closing) {
+        removeRun(inst);
+        return;
+    }
     // A killed run's "exit code" is the signal number, not the script's
     // answer; printing it as one read like the script had failed.
     const QString msg = killed ? tr("stopped (killed by anydebugqt)")
                                : tr("exited with code %1").arg(exitCode);
-    appendConsole(QStringLiteral("--- %1\n").arg(msg), !killed && exitCode != 0);
-    statusBar()->showMessage(msg.left(1).toUpper() + msg.mid(1), 8000);
+    appendRun(inst, QStringLiteral("--- %1\n").arg(msg), !killed && exitCode != 0);
+    const QString status = msg.left(1).toUpper() + msg.mid(1);
+    statusBar()->showMessage(runs_.size() > 1 ? QStringLiteral("%1: %2").arg(inst->title(), msg)
+                                              : status,
+                             8000);
+    updateRunTab(inst);
 }
 
 void MainWindow::clearExecution() {
@@ -1613,8 +2035,9 @@ bool MainWindow::isLibraryPath(const QString &path) const {
     if (p.contains(QLatin1String("/site-packages/")) || p.contains(QLatin1String("/dist-packages/")))
         return true;
     QString root = project_ ? project_->root()
-                            : (runScript_.isEmpty() ? QString()
-                                                    : QFileInfo(DebugSession::normalizePath(runScript_))
+                            : (!current_ || current_->script().isEmpty()
+                                   ? QString()
+                                   : QFileInfo(DebugSession::normalizePath(current_->script()))
                                                           .absolutePath());
     if (root.isEmpty()) return false;
     root = QDir::fromNativeSeparators(root);
@@ -2075,7 +2498,9 @@ void MainWindow::selectFrame(int index) {
     // Variables: one top-level item per scope, Locals opened.
     vars_->clear();
     const int gen = varsGen_;
-    session_.scopes(frame.id, [this, gen](QVector<DebugSession::Variable> scopes) {
+    DebugSession *d = session();
+    if (!d) return;
+    d->scopes(frame.id, [this, gen](QVector<DebugSession::Variable> scopes) {
         if (gen != varsGen_) return;
         for (int i = 0; i < scopes.size(); ++i) {
             auto *item = new QTreeWidgetItem(vars_, QStringList{scopes[i].name});
@@ -2107,7 +2532,9 @@ void MainWindow::fillChildren(QTreeWidgetItem *item) {
                    : (evalDialog_ && tree == evalDialog_->resultTree()) ? &evalGen_
                                                                         : &varsGen_;
     const int gen = *counter;
-    session_.variables(ref, [this, gen, counter, item, tree](QVector<DebugSession::Variable> vars) {
+    DebugSession *d = pausedSession();
+    if (!d) return;
+    d->variables(ref, [this, gen, counter, item, tree](QVector<DebugSession::Variable> vars) {
         // The generation check is what makes `item` safe to touch: every path
         // that deletes items of this tree bumps its counter first.
         if (gen != *counter) return;
@@ -2143,7 +2570,8 @@ void MainWindow::addWatch(const QString &expression) {
 void MainWindow::evaluateWatch(QTreeWidgetItem *item) {
     const QSignalBlocker block(watch_);
     qDeleteAll(item->takeChildren());
-    if (session_.state() != DebugSession::State::Stopped) {
+    DebugSession *d = pausedSession();
+    if (!d) {
         item->setText(1, QString());
         item->setText(2, QString());
         return;
@@ -2152,7 +2580,7 @@ void MainWindow::evaluateWatch(QTreeWidgetItem *item) {
     // under it must not land.
     ++watchGen_;
     const int gen = watchGen_;
-    session_.evaluate(item->text(0), currentFrameId_, "watch",
+    d->evaluate(item->text(0), currentFrameId_, "watch",
                       [this, gen, item](DebugSession::EvalResult r) {
                           if (gen != watchGen_) return;
                           const QSignalBlocker b(watch_);
@@ -2169,11 +2597,12 @@ void MainWindow::refreshWatches() {
     // watches do not invalidate each other's answers -- or the variables'.
     const QSignalBlocker block(watch_);
     const int gen = watchGen_;
+    DebugSession *d = pausedSession();
     for (int i = 0; i < watch_->topLevelItemCount(); ++i) {
         QTreeWidgetItem *item = watch_->topLevelItem(i);
         qDeleteAll(item->takeChildren());
-        if (session_.state() != DebugSession::State::Stopped) continue;
-        session_.evaluate(item->text(0), currentFrameId_, "watch",
+        if (!d) continue;
+        d->evaluate(item->text(0), currentFrameId_, "watch",
                           [this, gen, item](DebugSession::EvalResult r) {
                               if (gen != watchGen_) return;
                               const QSignalBlocker b(watch_);
@@ -2189,22 +2618,21 @@ void MainWindow::refreshWatches() {
 // --- console ---------------------------------------------------------------
 
 void MainWindow::appendConsole(const QString &text, bool isError) {
-    QTextCursor c(console_->document());
+    appendTo(console_, text, isError);
+}
+
+void MainWindow::appendRun(RunInstance *inst, const QString &text, bool isError) {
+    if (inst && inst->console) appendTo(inst->console, text, isError);
+}
+
+void MainWindow::appendTo(QPlainTextEdit *view, const QString &text, bool isError) {
+    QTextCursor c(view->document());
     c.movePosition(QTextCursor::End);
     QTextCharFormat fmt;
     // A red that reads on either background.
     if (isError) fmt.setForeground(dark_ ? QColor(0xff, 0x6b, 0x6b) : QColor(0xc6, 0x28, 0x28));
     c.insertText(text, fmt);
-    console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
-}
-
-void MainWindow::appendConsoleColored(const QString &text, const QColor &color) {
-    QTextCursor c(console_->document());
-    c.movePosition(QTextCursor::End);
-    QTextCharFormat fmt;
-    fmt.setForeground(color);
-    c.insertText(text, fmt);
-    console_->verticalScrollBar()->setValue(console_->verticalScrollBar()->maximum());
+    view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
 }
 
 void MainWindow::appendLog(const QString &text) {
@@ -2238,7 +2666,8 @@ TerminalTab *MainWindow::newTerminal() {
     // starts the count again.
     int n = 0;
     for (int i = 0; i < panel_->count(); ++i) {
-        if (!qobject_cast<TerminalTab *>(panel_->widget(i)) || panel_->widget(i) == runTab_)
+        if (!qobject_cast<TerminalTab *>(panel_->widget(i)) ||
+            panel_->widget(i)->property("runTerminal").toBool())
             continue;
         n = std::max(n, panel_->widget(i)->property("terminalNumber").toInt());
     }
@@ -2254,7 +2683,7 @@ TerminalTab *MainWindow::newTerminal() {
         appendConsole(tr("[anydebugqt] cannot start %1: %2\n").arg(shell, err), true);
         panel_->removeTab(panel_->indexOf(t));
         delete t;
-        panel_->setCurrentWidget(consoleBox_);
+        panel_->setCurrentWidget(console_);
         return nullptr;
     }
     connect(t, &TerminalTab::finished, this, [this, t, name](int code) {
@@ -2274,46 +2703,72 @@ TerminalTab *MainWindow::newTerminal() {
     return t;
 }
 
-bool MainWindow::launchInTerminal(const QStringList &args, const QString &cwd,
-                                  const QStringList &env, QString *error) {
+TerminalTab *MainWindow::launchInTerminal(RunInstance *inst, const QStringList &args,
+                                          const QString &cwd, const QStringList &env,
+                                          QString *error) {
     if (args.isEmpty()) {
         *error = tr("no command");
-        return false;
+        return nullptr;
     }
     auto *t = new TerminalTab(panel_);
+    t->setProperty("runTerminal", true);
     applyTerminalColors(t);
-    const QString name = runScript_.isEmpty() ? tr("Run") : QFileInfo(runScript_).fileName();
+    const QString name =
+        inst->script().isEmpty() ? inst->title() : QFileInfo(inst->script()).fileName();
     int idx;
-    // The last run's tab is reused: its place in the panel, not its process.
-    if (TerminalTab *old = runTab_) {
+    // The run's last tab is reused: its place in the panel, not its process.
+    if (TerminalTab *old = inst->terminal) {
         idx = panel_->indexOf(old);
+        const QSignalBlocker block(panel_);  // selection follows below, once
         panel_->insertTab(idx, t, name);
         panel_->removeTab(idx + 1);
         old->deleteLater();  // ends its process, if it somehow outlived its run
     } else {
-        idx = panel_->addTab(t, name);
+        // Next to the run's own tab.
+        const QSignalBlocker block(panel_);
+        idx = panel_->insertTab(panel_->indexOf(inst->box) + 1, t, name);
     }
-    runTab_ = t;
+    inst->terminal = t;
     panel_->setTabToolTip(idx, QDir::toNativeSeparators(cwd));
     panel_->setCurrentIndex(idx);
-    if (!t->start(args.first(), args.mid(1), env, cwd, error)) return false;
-    runStopped_ = false;
-    connect(t, &TerminalTab::finished, this, [this, t, name](int code) {
+    if (!t->start(args.first(), args.mid(1), env, cwd, error)) return nullptr;
+    QPointer<RunInstance> guard(inst);
+    connect(t, &TerminalTab::finished, this, [this, t, guard, name](int code) {
         const int i = panel_->indexOf(t);
         // After Stop, debugpy's launcher ends with the script's SIGKILL status
         // (247 on Unix), which read like a crash.
         if (i >= 0)
-            panel_->setTabText(i, runStopped_ && t == runTab_
+            panel_->setTabText(i, guard && guard->stopRequested && t == guard->terminal
                                       ? tr("%1 (stopped)").arg(name)
                                       : tr("%1 (exited %2)").arg(name).arg(code));
     });
     t->setFocus(Qt::OtherFocusReason);  // so input() can be answered at once
-    return true;
+    return t;
 }
 
 void MainWindow::closePanelTab(int index) {
     QWidget *w = panel_->widget(index);
-    if (w == consoleBox_) return;
+    if (w == console_) return;
+    // A run's output tab: closing it while the run goes on stops the run,
+    // and the tab is gone at once; the instance follows when the run ends.
+    for (RunInstance *inst : std::as_const(runs_)) {
+        if (w != inst->box || inst->closing) continue;
+        if (inst->isActive()) {
+            inst->closing = true;
+            panel_->removeTab(index);
+            if (inst == current_) {
+                clearExecution();
+                clearPausedViews();
+                current_ = nullptr;
+                if (RunInstance *next = runForWidget(panel_->currentWidget())) selectRun(next);
+                else selectRun(nullptr);
+            }
+            inst->stop();
+        } else {
+            removeRun(inst);
+        }
+        return;
+    }
     if (w == problems_) return;
     if (w == refs_) {
         panel_->removeTab(index);
@@ -2347,9 +2802,12 @@ void MainWindow::applyFonts() {
     const QFont ed = editorFont();
     for (EditorWidget *e : std::as_const(editors_)) e->setEditorFont(ed);
     const QFont term = terminalFont();
-    for (QWidget *w : {static_cast<QWidget *>(console_), static_cast<QWidget *>(replInput_),
-                       static_cast<QWidget *>(debugLog_)})
+    for (QWidget *w : {static_cast<QWidget *>(console_), static_cast<QWidget *>(debugLog_)})
         w->setFont(term);
+    for (RunInstance *inst : std::as_const(runs_)) {
+        if (inst->console) inst->console->setFont(term);
+        if (inst->repl) inst->repl->setFont(term);
+    }
     for (TerminalTab *t : terminals()) t->setTerminalFont(term);
 }
 
@@ -2380,7 +2838,7 @@ QString MainWindow::expressionAt(const std::string &line, int column) {
 }
 
 EvaluateDialog *MainWindow::openEvaluate(const QString &expression) {
-    if (session_.state() != DebugSession::State::Stopped) {
+    if (!pausedSession()) {
         statusBar()->showMessage(tr("Evaluate needs a paused program"), 4000);
         return nullptr;
     }
@@ -2440,7 +2898,8 @@ void MainWindow::evaluateInDialog(const QString &expression) {
     tree->clear();
     auto *item = new QTreeWidgetItem(tree, QStringList{e});
     item->setData(0, kExprRole, e);
-    if (session_.state() != DebugSession::State::Stopped) {
+    DebugSession *d = pausedSession();
+    if (!d) {
         item->setText(1, tr("not paused"));
         return;
     }
@@ -2448,7 +2907,7 @@ void MainWindow::evaluateInDialog(const QString &expression) {
     const int gen = evalGen_;
     // "repl", as PyCharm's dialog: statements are allowed as well as
     // expressions, and their side effects happen.
-    session_.evaluate(e, currentFrameId_, "repl", [this, gen, item, tree](DebugSession::EvalResult r) {
+    d->evaluate(e, currentFrameId_, "repl", [this, gen, item, tree](DebugSession::EvalResult r) {
         if (gen != evalGen_) return;
         {
             const QSignalBlocker b(tree);
@@ -2769,7 +3228,7 @@ void MainWindow::showVariableMenu(QTreeWidget *tree, const QPoint &pos) {
     QTreeWidgetItem *item = tree->itemAt(pos);
     if (!item || item->text(0) == QString::fromUtf8(kPlaceholder)) return;
     const QString expr = expressionOf(item);
-    const bool paused = session_.state() == DebugSession::State::Stopped;
+    const bool paused = pausedSession() != nullptr;
     const bool inDialog = evalDialog_ && tree == evalDialog_->resultTree();
 
     QMenu menu(tree);
@@ -2789,8 +3248,8 @@ void MainWindow::showVariableMenu(QTreeWidget *tree, const QPoint &pos) {
     copyValue->setEnabled(!item->text(1).isEmpty());
     connect(copyValue, &QAction::triggered, this, [this, item, expr] {
         // Whole, through the clipboard context, when it can be evaluated.
-        if (session_.state() == DebugSession::State::Stopped && !expr.isEmpty()) {
-            session_.evaluate(expr, currentFrameId_, "clipboard", [](DebugSession::EvalResult r) {
+        if (DebugSession *d = pausedSession(); d && !expr.isEmpty()) {
+            d->evaluate(expr, currentFrameId_, "clipboard", [](DebugSession::EvalResult r) {
                 if (r.ok) QApplication::clipboard()->setText(r.result);
             });
         } else {
@@ -2847,7 +3306,8 @@ ValueViewer *MainWindow::viewValue(QTreeWidgetItem *item) {
     const QString shown = item->text(1);
     const bool isStr = item->text(2) == QLatin1String("str");
     const QString name = expr.isEmpty() ? item->text(0) : expr;
-    const bool canEval = session_.state() == DebugSession::State::Stopped && !expr.isEmpty();
+    DebugSession *d = pausedSession();
+    const bool canEval = d && !expr.isEmpty();
     if (!canEval && shown.isEmpty()) return nullptr;
     auto *v = new ValueViewer(name, this);
     v->setFont(terminalFont());
@@ -2883,12 +3343,12 @@ ValueViewer *MainWindow::viewValue(QTreeWidgetItem *item) {
         if (parts->first) guard->setValues(*parts->first, repr, label);
         else guard->setValue(repr);
     };
-    session_.evaluate(base64Of(first), frame, "clipboard",
+    d->evaluate(base64Of(first), frame, "clipboard",
                       [parts, finish](DebugSession::EvalResult r) {
                           parts->first = fromBase64Result(r);
                           finish();
                       });
-    session_.evaluate(base64Of(QStringLiteral("repr(%1)").arg(x)), frame, "clipboard",
+    d->evaluate(base64Of(QStringLiteral("repr(%1)").arg(x)), frame, "clipboard",
                       [parts, finish](DebugSession::EvalResult r) {
                           parts->second = fromBase64Result(r);
                           finish();
@@ -2896,17 +3356,23 @@ ValueViewer *MainWindow::viewValue(QTreeWidgetItem *item) {
     return v;
 }
 
-void MainWindow::runRepl() {
-    const QString expr = replInput_->text().trimmed();
+void MainWindow::runRepl(RunInstance *inst) {
+    const QString expr = inst->repl->text().trimmed();
     if (expr.isEmpty()) return;
-    replInput_->clear();
-    appendConsole(QStringLiteral(">>> %1\n").arg(expr), false);
-    if (session_.state() != DebugSession::State::Stopped) {
-        appendConsole(tr("not paused\n"), true);
+    inst->repl->clear();
+    appendRun(inst, QStringLiteral(">>> %1\n").arg(expr), false);
+    DebugSession *d = inst->debugSession();
+    if (!d || d->state() != DebugSession::State::Stopped) {
+        appendRun(inst, tr("not paused\n"), true);
         return;
     }
-    session_.evaluate(expr, currentFrameId_, "repl", [this](DebugSession::EvalResult r) {
-        if (!r.result.isEmpty()) appendConsole(r.result + "\n", !r.ok);
+    // The frame selected in the call stack, when this run is the one shown;
+    // its top frame otherwise.
+    const int frame = inst == current_ ? currentFrameId_
+                                       : (inst->frames.isEmpty() ? 0 : inst->frames.first().id);
+    QPointer<RunInstance> guard(inst);
+    d->evaluate(expr, frame, "repl", [this, guard](DebugSession::EvalResult r) {
+        if (guard && !r.result.isEmpty()) appendRun(guard, r.result + "\n", !r.ok);
     });
 }
 

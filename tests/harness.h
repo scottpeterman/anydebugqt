@@ -5,6 +5,9 @@
 // its tests would be the larger cost.
 #pragma once
 
+#include <QElapsedTimer>
+#include <QtGlobal>
+
 #include <cstdio>
 #include <functional>
 #include <sstream>
@@ -58,10 +61,15 @@ inline void checkTrue(const char *file, int line, bool v, const char *expr) {
 
 inline int run() {
     int cases = 0;
+    // ANYDEBUG_TIMES=1: each case's time, to find the slow ones.
+    const bool times = !qEnvironmentVariableIsEmpty("ANYDEBUG_TIMES");
     for (auto &c : registry()) {
         currentCase() = c.name;
         int before = failures();
+        QElapsedTimer t;
+        t.start();
         c.fn();
+        if (times) std::fprintf(stderr, "  %6lld ms  %s\n", t.elapsed(), c.name.c_str());
         ++cases;
         if (failures() > before) std::fprintf(stderr, "  in case: %s\n", c.name.c_str());
     }

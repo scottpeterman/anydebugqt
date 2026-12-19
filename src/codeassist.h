@@ -42,9 +42,11 @@ class CodeAssist : public QObject {
     Q_OBJECT
 
 public:
-    // `frameId` gives the selected frame while paused, for hover values.
-    CodeAssist(LanguageService *lang, DebugSession *session, std::function<int()> frameId,
-               QObject *parent = nullptr);
+    // `session` gives the debug session hover values come from (the window's
+    // selected run; null when there is none), `frameId` its selected frame
+    // while paused.
+    CodeAssist(LanguageService *lang, std::function<DebugSession *()> session,
+               std::function<int()> frameId, QObject *parent = nullptr);
     ~CodeAssist() override;
 
     // Starts watching an editor's keys and its viewport's tooltips.
@@ -112,7 +114,7 @@ private:
     QString prefix() const;
 
     LanguageService *lang_;
-    DebugSession *session_;
+    std::function<DebugSession *()> session_;
     std::function<int()> frameId_;
     QSet<acedqt::EditorWidget *> editors_;
 

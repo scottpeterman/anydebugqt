@@ -451,9 +451,9 @@ TEST(window_debug_from_the_tree_runs_in_the_project_root) {
     CHECK(w.openProject(r));
     w.pythonField()->setText(testPython());
     w.debugFile(r + "/tools/where.py");
-    CHECK(waitFor([&] { return w.session()->isActive(); }, 10000));
-    CHECK(waitFor([&] { return !w.session()->isActive(); }, 30000));
-    const QString out = w.consoleView()->toPlainText();
+    CHECK(waitFor([&] { return w.isRunning(); }, 10000));
+    CHECK(waitFor([&] { return !w.isRunning(); }, 30000));
+    const QString out = w.runConsole()->toPlainText();
     CHECK(out.contains("cwd=" + QDir::toNativeSeparators(r)));
     CHECK(w.editorForPath(r + "/tools/where.py") != nullptr);
 }
@@ -592,7 +592,7 @@ TEST(window_python_and_args_survive_a_paused_run) {
         QCoreApplication::sendEvent(w.argsField(), &press);
     }
     action(&w, "start")->trigger();
-    CHECK(waitFor([&] { return w.session()->state() == DebugSession::State::Stopped; }, 30000));
+    CHECK(waitFor([&] { return (w.pausedSession() != nullptr); }, 30000));
     // Paused: read-only, not disabled, and unchanged.
     CHECK(w.argsField()->isEnabled());
     CHECK(w.argsField()->isReadOnly());
@@ -602,10 +602,10 @@ TEST(window_python_and_args_survive_a_paused_run) {
     // ends, and reported.
     w.argsField()->setText(QString());
     w.stopDebugging();
-    CHECK(waitFor([&] { return !w.session()->isActive(); }, 10000));
+    CHECK(waitFor([&] { return !w.isRunning(); }, 10000));
     CHECK_EQ(w.argsField()->text(), QString("--host 10.0.0.1"));
     CHECK(!w.argsField()->isReadOnly());
-    CHECK(w.consoleView()->toPlainText().contains("Args changed during the run"));
+    CHECK(w.runConsole()->toPlainText().contains("Args changed during the run"));
     CHECK_EQ(w.project()->args, QString("--host 10.0.0.1"));
 }
 
@@ -652,9 +652,10 @@ TEST(window_readme_screenshots_when_asked) {
     w.addWatch("len(report[\"ok\"])");
 
     int stops = 0;
-    QObject::connect(w.session(), &DebugSession::stopped, [&] { ++stops; });
-    const auto paused = [&] { return w.session()->state() == DebugSession::State::Stopped; };
+    const auto paused = [&] { return (w.pausedSession() != nullptr); };
     action(&w, "start")->trigger();
+    // The run's session exists once it has started.
+    QObject::connect(w.session(), &DebugSession::stopped, [&] { ++stops; });
     CHECK(waitFor([&] { return stops == 1 && paused(); }, 30000));
     // The third pass, so the report has something in it.
     for (int want = 2; want <= 3; ++want) {
@@ -681,6 +682,6 @@ TEST(window_readme_screenshots_when_asked) {
     w.grab().save(shot + "-dark.png");
 
     w.stopDebugging();
-    waitFor([&] { return !w.session()->isActive(); }, 10000);
+    waitFor([&] { return !w.isRunning(); }, 10000);
     w.setAppearance(appearance::Mode::System);
 }

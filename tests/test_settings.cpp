@@ -79,7 +79,6 @@ TEST(settings_json_fonts_apply_to_the_app_editor_terminals_and_console) {
     acedqt::EditorWidget *ed = w->openPath(dir.filePath("sample.py"));
     CHECK(ed && ed->editorFont().pointSizeF() == 21);
     CHECK(w->consoleView()->font().pointSizeF() == 17);
-    CHECK(w->replField()->font().pointSizeF() == 17);
     CHECK(w->debugLogView()->font().pointSizeF() == 17);
     CHECK(w->terminalFont().pointSizeF() == 17);
     TerminalTab *t = w->newTerminal();

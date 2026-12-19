@@ -579,6 +579,9 @@ QMenu *ProjectTree::buildContextMenu(QTreeWidgetItem *item) {
 
     if (file) {
         if (isPython(path)) {
+            QAction *run = menu->addAction(tr("Run '%1'").arg(name), this,
+                                           [this, path] { emit runRequested(path); });
+            run->setObjectName("treeRun");
             QAction *dbg = menu->addAction(tr("Debug '%1'").arg(name), this,
                                            [this, path] { emit debugRequested(path); });
             dbg->setObjectName("treeDebug");

@@ -50,7 +50,7 @@ struct AssistProject {
     }
     ~AssistProject() {
         w->stopDebugging();
-        waitFor([&] { return !w->session()->isActive(); }, 10000);
+        waitFor([&] { return !w->isRunning(); }, 10000);
         delete w;
     }
     // A fresh indented line after row 6 (`    print(message)`), caret on it.
@@ -172,7 +172,7 @@ TEST(hover_shows_the_live_value_while_paused) {
     if (!p.ok) { CHECK(false); return; }
     p.w->toggleBreakpoint(p.main, 6);  // print(message)
     p.w->findChild<QAction *>("start")->trigger();
-    CHECK(waitFor([&] { return p.w->session()->state() == DebugSession::State::Stopped &&
+    CHECK(waitFor([&] { return p.w->pausedSession() != nullptr &&
                                p.w->currentFrameId() != 0; }, 30000));
     // Row 6: `    print(message)`; message starts at column 10.
     const QPoint pt = pointAt(p.main, {6, 12});

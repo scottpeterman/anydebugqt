@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/anydebug_tests
 ```
 
-Expected output: `175 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`.
+Expected output: `188 cases, 0 failures`. Pass a substring to run a subset, for example `./build/anydebug_tests session`. `ANYDEBUG_TIMES=1` prints each case's time, to find a slow one.
 
 ## 3. Looking at the window
 
@@ -47,6 +47,7 @@ ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests assist_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests step_into_library
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests runconfigs_screenshot
 ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests toolbar_shows
+ANYDEBUG_SHOT=/tmp/shot ./build/anydebug_tests runs_screenshot
 ```
 
 The README's images come from two cases, run under Xvfb with the real xcb platform so fonts render as on a desktop and the shots can include tooltips, the completion list and separate dialogs (they grab the screen, not the window):

@@ -33,11 +33,11 @@ QAction *action(MainWindow *w, const char *name) {
     return w->findChild<QAction *>(QString::fromUtf8(name));
 }
 
-bool paused(MainWindow *w) { return w->session()->state() == DebugSession::State::Stopped; }
+bool paused(MainWindow *w) { return (w->pausedSession() != nullptr); }
 
 void finish(MainWindow *w) {
     w->stopDebugging();
-    waitFor([&] { return !w->session()->isActive(); }, 10000);
+    waitFor([&] { return !w->isRunning(); }, 10000);
     delete w;
 }
 

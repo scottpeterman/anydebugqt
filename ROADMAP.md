@@ -4,6 +4,8 @@ PyCharm's debugger is the reference for how anydebugqt should feel. With anyterm
 
 Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phases 1 (projects and recents) and 2 (the bottom panel) are built and tested in the sandbox; not yet tried on the Mac.
 
+Run and Debug side by side (Phase 6a, below) is built and tested in the sandbox; not yet tried on the Mac.
+
 Next, in this order: Phase 10 (editor basics: the editor context menu, then Find in Files; the file watcher, the Edit menu and Find / Replace are done), then Phase 11 (new project and interpreters), then the rest of Phase 7. The debugger works; these are what make it usable all day without another editor open beside it.
 
 ## Phase 1: Projects and recents (done)
@@ -129,8 +131,28 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 | Step Into My Code | Skips library frames | `justMyCode` | Built as Debug → Step Into Library Code, a per-run toggle (app-wide, off by default). Library files open read-only under a bar with Edit Anyway (anyeditqt's `setReadOnly`); library frames are greyed in the Call Stack. |
 | Set Next Statement | Drag the arrow, or Jump to Line | `gotoTargets`, then `goto` | debugpy supports both. Moving to a line can skip code, so it should look and feel like a deliberate act. |
 | Return values | After stepping out, the returned value is shown in Variables | launch `showReturnValue: true` | One launch option, plus showing the value. |
-| Rerun | One button | `disconnect`, then launch again | Keep breakpoints and watches. |
+| Rerun | One button | `disconnect`, then launch again | Keep breakpoints and watches. Starting a configuration that is running already asks to rerun it (Phase 6a); a one-click button is still to do. |
 | Restart frame | Drop Frame | `restartFrame` | debugpy doesn't advertise `supportsRestartFrame`. Skip it unless that changes. |
+
+## Phase 6a: Run and Debug, several at once (done)
+
+Pulled ahead of Phase 10: everything after it assumes more than one thing can run. Before this, every start went through debugpy, and the window held one `DebugSession` with one Console, one run terminal and one set of debug panes, so a second start had to wait for the first to end. The session itself was already one self-contained run (its own adapter process over stdio, its own `DapClient`, no port), so this was a change to the window, not to the protocol layer.
+
+| Feature | PyCharm / VS Code | Notes |
+|---|---|---|
+| Run, apart from Debug | Run and Debug buttons; Run Without Debugging (Ctrl+F5) | `RunProcess`: the interpreter on the script, no debugpy and no adapter. Breakpoints are ignored. In the Console, stdout and stderr are read apart, `PYTHONUNBUFFERED` is set and stdin is closed, as under debugpy's `internalConsole`; with Run in Terminal, the interpreter starts in the run's terminal tab. Stop sends SIGTERM (a kill on Windows), then a kill after two seconds. Ctrl+F5, or Ctrl+R on a Mac, where Cmd+F5 is VoiceOver. |
+| A tab per configuration | Run and Debug tool windows, a tab per configuration | `RunInstance`: a configuration's tab (output, exit line, and a REPL line for a debug run) and the `RunProcess` or `DebugSession` behind it, made on first use and reused by the next start. Keyed by the configuration's name, or the script's path without a project. The tab's icon says running, paused or done. |
+| Several at once | Any number of sessions | Each is its own process tree over its own pipes; nothing is shared but the editors. |
+| The selected run | Clicking a session's tab in the Debug window | The run whose tab comes forward. The Call Stack, Variables, Watch, Evaluate, hover values, the REPL line, the step buttons and the arrow all follow it; selecting it also selects its configuration in the toolbar box. A run that pauses takes the panes, unless the selected one is paused too. |
+| Run, Debug, Resume | Run 'x', Debug 'x', Resume Program | Three menu items and toolbar buttons. Run and Debug always start what the box shows and say so in the menu, so another configuration in the box (or another tab, with Current File) starts while a run is paused. Resume continues the selected paused run. Keys: Run Ctrl+F5 (Ctrl+R on a Mac), Debug Shift+F9 (Ctrl+D), Resume Cmd+Option+R on a Mac. F5, a key with no menu item, resumes the selected run when it is paused and is what the box shows, and debugs what the box shows otherwise. |
+| Breakpoints | Shared by every session | They stay the editors'. A change goes to every live debug session; a new one gets the current set at its start. `Break on Raised Exceptions` goes to every live session too. |
+| Rerun | "Process is running. Stop and rerun?" | One instance per configuration, PyCharm's default. Starting one that is running asks; Yes stops it and starts it again in the same tab, as Run or Debug. |
+| Stop | Stop, Stop All | Stop stops the selected run (or the only one running); its drop-down lists every run by name, and Debug → Stop All ends them all. Closing a run's tab stops that run. |
+| Messages | Event Log | The old Console tab is now Messages: anydebugqt's own notes. A program's output never goes there. |
+
+Not done: "Allow multiple instances" of one configuration (two copies of the same configuration at once), and a Debug tool window with per-session sub-tabs. Two configurations of one script cover the first.
+
+Tests: `tests/test_runs.cpp` -- a Run with no debugger loaded and stdin closed, a run beside a paused debug run, the panes and arrow following the selected run, a breakpoint set while two debug runs go stopping both, rerun asked and refused or accepted, closing a running tab, Run in a terminal tab, and `RunProcess` alone.
 
 ## Phase 7: Run configurations
 
@@ -147,7 +169,7 @@ Originally listed as needed in anyeditqt's `EditorWidget`: a completion popup an
 | Feature | PyCharm | DAP | Notes |
 |---|---|---|---|
 | Thread selector | Dropdown above the frames | `threads`, `stackTrace` per thread | `thread` events are tracked already; the selector isn't. |
-| Subprocesses | Attaches to child processes automatically | launch `subProcess: true`, answered with `startDebugging` | Needs more than one session in the UI. |
+| Subprocesses | Attaches to child processes automatically | launch `subProcess: true`, answered with `startDebugging` | The UI now holds several debug sessions (Phase 6a); a child's would be one more, listed under its parent's run. |
 | Attach to process | Attach to Process by PID | attach `processId` | debugpy injects itself into the process; on macOS that is subject to SIP. |
 | Remote attach | Remote debug server configuration | attach with `connect: {host, port}` | `DapClient`'s TCP transport is kept for this. For example, a debugpy listening inside a container on the jump host. |
 

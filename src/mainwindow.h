@@ -2,10 +2,20 @@
 //
 // The debugger window: editor tabs from anyeditqt, a toolbar, the project
 // tree on the left, three docks on the right (variables, watch, call stack)
-// and a tabbed panel along the bottom: the Console, the Debugger log while
-// traffic logging is on, and terminal tabs (anytermqt). All protocol work goes through DebugSession; this
-// class only turns its signals into widget state and user actions into its
-// calls.
+// and a tabbed panel along the bottom: Messages (the app's own), Problems,
+// the Debugger log while traffic logging is on, one tab per run
+// configuration that has been run or debugged, and terminal tabs (anytermqt).
+//
+// RUNS. Each run configuration (each script, without a project) gets a
+// RunInstance: its output tab, and a RunProcess (Run) or DebugSession
+// (Debug) behind it. Any number run at once. One of them is SELECTED: the
+// one whose tab was last brought forward, or that last started or paused.
+// The call stack, variables, watches, Evaluate, hover values, the step
+// buttons and the execution arrow all follow the selected one. Breakpoints
+// belong to the editors and go to every debug session alike.
+//
+// All protocol work goes through DebugSession; this class only turns its
+// signals into widget state and user actions into its calls.
 //
 // Without a project, the interpreter, arguments and watches are app-wide, in
 // QSettings. With one, they belong to the project: interpreter and arguments
@@ -18,6 +28,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QVector>
+#include <functional>
 #include <memory>
 
 #include "acedqt/editorwidget.h"
@@ -31,6 +42,7 @@
 #include "valueviewer.h"
 #include "debugsession.h"
 #include "project.h"
+#include "runinstance.h"
 #include "terminaltab.h"
 
 class QAction;
@@ -127,6 +139,8 @@ public:
     // In a project, the file's run configuration (added if it has none) is
     // selected first, so the next Start runs it again.
     void debugFile(const QString &path);
+    // The same, for Run: right-click > Run in the tree.
+    void runFile(const QString &path);
 
     // The toolbar's run configuration box: the project's configurations,
     // then Current File, then Edit Configurations. Start runs what it shows.
@@ -143,23 +157,63 @@ public:
     bool isDark() const { return dark_; }
     const acedqt::Palette &editorPalette() const { return palette_; }
 
-    // F5: start the selected run configuration (Current File: the current
-    // tab's script, which then becomes a configuration), or continue if
-    // paused.
+    // F5: continue the selected run if it is paused and is the configuration
+    // the toolbar's box shows; otherwise debug that configuration (Current
+    // File: the current tab's script, which then becomes a configuration).
     void startOrContinue();
+    // What F5 does now: true for Continue, false for Debug.
+    bool startContinues() const;
+    // What Run and Debug would start, for their labels: the selected
+    // configuration's name, or the file in front. Empty with nothing to run.
+    QString targetTitle() const;
+    // Debug or Run the selected run configuration. If it is already running,
+    // asks whether to stop and rerun it (see setRerunConfirmation()).
+    void launch(RunInstance::Mode mode);
+    // Stops the selected run; with that one idle and exactly one other
+    // running, that one.
     void stopDebugging();
+    void stopAll();
 
-    DebugSession *session() { return &session_; }
+    // The selected run's debug session; null when nothing is selected or the
+    // selected run is a plain Run.
+    DebugSession *session() const { return current_ ? current_->debugSession() : nullptr; }
+    // The selected run's debug session if it is paused; null otherwise.
+    DebugSession *pausedSession() const {
+        DebugSession *d = session();
+        return d && d->state() == DebugSession::State::Stopped ? d : nullptr;
+    }
+    // The selected run, debug or not.
+    RunInstance *currentRun() const { return current_; }
+    QList<RunInstance *> runs() const { return runs_; }
+    // A run configuration's instance, by key: its name in a project, the
+    // script's path without one. Null if it has never been started.
+    RunInstance *runFor(const QString &key) const;
+    // Any run, debug or not, still going.
+    bool isRunning() const;
+    int activeRunCount() const;
+    // Makes `inst` the one the debug panes and buttons follow, and brings its
+    // tab forward.
+    void selectRun(RunInstance *inst);
+    // Asked before stopping a running configuration to start it again: true
+    // to go ahead. Defaults to a message box; tests replace it.
+    void setRerunConfirmation(std::function<bool(const QString &title)> f) {
+        confirmRerun_ = std::move(f);
+    }
     QTreeWidget *variablesTree() const { return vars_; }
     QTreeWidget *watchTree() const { return watch_; }
     QListWidget *stackView() const { return stack_; }
+    // The Messages tab: the app's own messages, never a program's output.
     QPlainTextEdit *consoleView() const { return console_; }
+    // The selected run's output; null with no run selected.
+    QPlainTextEdit *runConsole() const { return current_ ? current_->console : nullptr; }
     QLineEdit *pythonField() const { return pythonEdit_; }
     QLineEdit *argsField() const { return argsEdit_; }
-    QLineEdit *replField() const { return replInput_; }
+    // The selected debug run's REPL line; null without one.
+    QLineEdit *replField() const { return current_ ? current_->repl : nullptr; }
 
-    // The bottom panel. Tab 0 is the Console, always there; the Debugger log
-    // follows it while Log Debugger Traffic is on; terminal tabs after that.
+    // The bottom panel. Tab 0 is Messages and tab 1 Problems, always there;
+    // the Debugger log follows while Log Debugger Traffic is on; run tabs and
+    // terminal tabs after that.
     QTabWidget *bottomPanel() const { return panel_; }
     QPlainTextEdit *debugLogView() const { return debugLog_; }
     // A new local shell tab, in the project root (the home folder without a
@@ -167,8 +221,9 @@ public:
     // the Console says why.
     TerminalTab *newTerminal();
     QList<TerminalTab *> terminals() const;
-    // The tab the last Run in Terminal run used, if it is still open.
-    TerminalTab *runTerminal() const { return runTab_; }
+    // The terminal tab the selected run's last Run in Terminal used, if it is
+    // still open.
+    TerminalTab *runTerminal() const { return current_ ? current_->terminal.data() : nullptr; }
     QAction *runInTerminalAction() const { return runInTermAct_; }
 
     // ~/.anydebug/settings.json. Its fonts are applied when the window is
@@ -260,11 +315,37 @@ private:
     void storeArgs();
     void loadArgs();
 
-    void onStateChanged(DebugSession::State s);
-    void onStopped(const QString &reason, const QString &description,
+    // What Run and Debug would start now: from the selected configuration,
+    // or the tab in front. False (with a message) if there is nothing to run
+    // or a modified tab could not be saved.
+    struct Target {
+        QString key;
+        QString title;
+        QString script;
+        QString args;
+        QString cwd;
+        QString python;
+    };
+    bool resolveTarget(Target *t);
+    // The key Run and Debug would use now, without saving anything.
+    QString selectedKey() const;
+    RunInstance *createRun(const QString &key, const QString &title);
+    void wireEngines(RunInstance *inst);
+    void startRun(RunInstance *inst, RunInstance::Mode mode, const Target &t);
+    void removeRun(RunInstance *inst);
+    void updateRunTab(RunInstance *inst);
+    RunInstance *runForWidget(QWidget *w) const;
+    // Every debug session that is running, whichever run it belongs to.
+    QList<DebugSession *> liveDebugSessions() const;
+    void showPaused(RunInstance *inst);
+    void updateStateLabel();
+    void rebuildStopMenu();
+
+    void onRunState(RunInstance *inst, DebugSession::State s);
+    void onStopped(RunInstance *inst, const QString &reason, const QString &description,
                    const QVector<DebugSession::StackFrame> &frames);
-    void onResumed();
-    void onTerminated(int exitCode, bool killed);
+    void onResumed(RunInstance *inst);
+    void onTerminated(RunInstance *inst, int exitCode, bool killed);
     void setTrafficLogging(bool on);
     void onBreakpointsUpdated(const QString &path, const QVector<int> &requested,
                               const QVector<DebugSession::BreakpointResult> &results);
@@ -296,6 +377,8 @@ private:
     void showVariableMenu(QTreeWidget *tree, const QPoint &pos);
 
     void appendConsole(const QString &text, bool isError);
+    void appendRun(RunInstance *inst, const QString &text, bool isError);
+    void appendTo(QPlainTextEdit *view, const QString &text, bool isError);
     void appendLog(const QString &text);
     void updateLanguageStatus();
     void refreshProblems();
@@ -305,18 +388,20 @@ private:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void closePanelTab(int index);
     void applyTerminalColors(TerminalTab *t);
-    // debugpy's runInTerminal: the script's launcher in its own tab, named
-    // after the script and reused by the next run.
-    bool launchInTerminal(const QStringList &args, const QString &cwd, const QStringList &env,
-                          QString *error);
-    void appendConsoleColored(const QString &text, const QColor &color);
-    void runRepl();
+    // A run's script in its own terminal tab, named after the script and
+    // reused by that run's next start: debugpy's runInTerminal for Debug,
+    // the interpreter itself for Run.
+    TerminalTab *launchInTerminal(RunInstance *inst, const QStringList &args, const QString &cwd,
+                                  const QStringList &env, QString *error);
+    void runRepl(RunInstance *inst);
     bool saveEditor(acedqt::EditorWidget *ed);
     void openDialog();
     void closeTab(int index);
     void resetBreakpointKinds();
 
-    DebugSession session_;
+    QList<RunInstance *> runs_;
+    QPointer<RunInstance> current_;
+    std::function<bool(const QString &)> confirmRerun_;
     AppSettings settings_;
     LanguageService lang_;
     CodeAssist *assist_ = nullptr;  // completion, signature help, hover
@@ -336,14 +421,8 @@ private:
     QFont baseUiFont_;  // the platform's, before settings.json changed it
     std::unique_ptr<Project> project_;
     QString lspToolsPython_;  // tools.python the language server was started with
-    QString defaultPython_;  // the session's own default, before any setPython()
+    QString defaultPython_;  // a session's own default, before any setPython()
     bool restoring_ = false; // a project's state is being put back: don't save
-    // Python and Args as the current run started with them. The fields are
-    // read-only during a run; if either has changed by the time the run ends,
-    // it is put back and the console says so.
-    QString runPython_;
-    QString runArgs_;
-    bool runFieldsSet_ = false;
     appearance::Mode appearance_ = appearance::Mode::System;
     bool dark_ = false;      // what the appearance resolved to
     QActionGroup *appearanceGroup_ = nullptr;
@@ -355,13 +434,9 @@ private:
     QTreeWidget *vars_ = nullptr;
     QTreeWidget *watch_ = nullptr;
     QLineEdit *watchInput_ = nullptr;
-    QPlainTextEdit *console_ = nullptr;
-    QWidget *consoleBox_ = nullptr;
+    QPlainTextEdit *console_ = nullptr;  // Messages
     QTabWidget *panel_ = nullptr;
     QPlainTextEdit *debugLog_ = nullptr;
-    QPointer<TerminalTab> runTab_;
-    QString runScript_;  // the script of the current run, for its tab's name
-    bool runStopped_ = false;  // Stop ended the run in the terminal tab
     QSet<acedqt::EditorWidget *> libraryEditors_;
     QWidget *libraryBar_ = nullptr;
     QLabel *libraryBarText_ = nullptr;
@@ -374,7 +449,6 @@ private:
     QLabel *diskBarText_ = nullptr;
     QPushButton *diskTake_ = nullptr;  // Reload, or Close for a deleted file
     QPushButton *diskKeep_ = nullptr;  // Keep Mine, or Keep
-    QLineEdit *replInput_ = nullptr;
     QLineEdit *pythonEdit_ = nullptr;
     QLineEdit *argsEdit_ = nullptr;
     QComboBox *runCombo_ = nullptr;
@@ -389,8 +463,14 @@ private:
     QAction *openFolderAct_ = nullptr;
     QAction *closeProjectAct_ = nullptr;
     QAction *saveAct_ = nullptr;
-    QAction *startAct_ = nullptr;
+    QAction *startAct_ = nullptr;  // F5: Resume if paused, else Debug; no menu item
+    QAction *runAct_ = nullptr;
+    QAction *debugAct_ = nullptr;
+    QAction *resumeAct_ = nullptr;
     QAction *stopAct_ = nullptr;
+    QAction *stopAllAct_ = nullptr;
+    QMenu *stopMenu_ = nullptr;
+    QAction *raisedAct_ = nullptr;
     QAction *pauseAct_ = nullptr;
     QAction *overAct_ = nullptr;
     QAction *intoAct_ = nullptr;
@@ -452,7 +532,6 @@ private:
     // adapter, so those edits are not sent straight back.
     bool syncingMarkers_ = false;
 
-    QMetaObject::Connection trafficConn_;
     QMetaObject::Connection lspTrafficConn_;
     QAction *trafficAct_ = nullptr;
 };

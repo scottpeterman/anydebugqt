@@ -15,7 +15,8 @@
 namespace toolicons {
 
 enum class Kind {
-    Start,
+    Start,      // Run: PyCharm's green triangle
+    Debug,      // Debug: PyCharm's green bug
     Continue,   // a bar then the triangle: PyCharm's Resume
     Pause,
     Stop,

@@ -20,6 +20,7 @@
 #include "appsettings.h"
 #include "grammarpath.h"
 #include "mainwindow.h"
+#include "launchenv.h"
 #include "splash.h"
 
 #include <QStatusBar>
@@ -59,6 +60,13 @@ int main(int argc, char **argv) {
     // both "pybenchide" the debugpy logs landed in pybenchide/pybenchide/.
     // Settings are unaffected -- MainWindow names them explicitly.
     QApplication::setApplicationVersion(QStringLiteral(PYBENCHIDE_VERSION));
+    // Started by the packaged tree's launcher: give the desktop's
+    // LD_LIBRARY_PATH, QT_PLUGIN_PATH and QT_QPA_PLATFORM back, so scripts,
+    // terminals and the language server never see the bundled Qt. Qt has
+    // loaded and chosen its platform by now; asking for the plugin paths
+    // caches them before QT_PLUGIN_PATH goes. See launchenv.h.
+    (void)QCoreApplication::libraryPaths();
+    const QStringList restored = launchenv::restoreOuterEnvironment();
 
     QCommandLineParser cli;
     cli.setApplicationDescription("Qt front end for debugging Python with debugpy");
@@ -80,6 +88,14 @@ int main(int argc, char **argv) {
         std::printf("grammars: %s\n", corpus.isEmpty() ? "(none)" : qPrintable(corpus));
         std::printf("modes: %d\n", ok ? static_cast<int>(g.modes().size()) : 0);
         std::printf("qt: %s\n", qVersion());
+        // What a script started from here would inherit; the packaging smoke
+        // test checks the tree's own lib/ is not in it.
+        std::printf("launcher env restored: %s\n",
+                    restored.isEmpty() ? "no" : qPrintable(restored.join(QLatin1Char(' '))));
+        std::printf("child LD_LIBRARY_PATH: %s\n",
+                    qEnvironmentVariableIsSet("LD_LIBRARY_PATH")
+                        ? qPrintable(qEnvironmentVariable("LD_LIBRARY_PATH"))
+                        : "(unset)");
         return ok ? 0 : 1;
     }
 

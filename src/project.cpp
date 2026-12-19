@@ -9,6 +9,8 @@
 #include <QJsonObject>
 #include <QSaveFile>
 
+#include "fsutil.h"
+
 #include "debugsession.h"
 
 namespace {
@@ -49,17 +51,11 @@ bool readJson(const QString &path, QJsonObject *out, QString *why) {
 }
 
 bool writeJson(const QString &path, const QJsonObject &o, QString *error) {
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        if (error) *error = QStringLiteral("%1: %2").arg(path, f.errorString());
-        return false;
-    }
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    if (!f.commit()) {
-        if (error) *error = QStringLiteral("%1: %2").arg(path, f.errorString());
-        return false;
-    }
-    return true;
+    QString why;
+    if (fsutil::saveFileAtomically(path, QJsonDocument(o).toJson(QJsonDocument::Indented), &why))
+        return true;
+    if (error) *error = QStringLiteral("%1: %2").arg(path, why);
+    return false;
 }
 
 bool isExecutableFile(const QString &p) {

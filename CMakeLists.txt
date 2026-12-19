@@ -117,6 +117,8 @@ add_library(pybenchide_lib STATIC
     src/mainwindow_p.h
     src/grammarpath.cpp
     src/grammarpath.h
+    src/launchenv.cpp
+    src/launchenv.h
     src/project.cpp
     src/project.h
     src/runconfigdialog.cpp
@@ -243,6 +245,7 @@ if(PYBENCHIDE_BUILD_TESTS)
         tests/test_runs.cpp
         tests/test_editormenu.cpp
         tests/test_splash.cpp
+        tests/test_launchenv.cpp
     )
     target_link_libraries(pybenchide_tests PRIVATE pybenchide_lib)
     target_compile_definitions(pybenchide_tests PRIVATE

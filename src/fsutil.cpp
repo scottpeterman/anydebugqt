@@ -10,6 +10,31 @@
 
 namespace fsutil {
 
+NameFilter::NameFilter(const QStringList &patterns) {
+    for (const QString &p : patterns) {
+        if (p.contains(QLatin1Char('*')) || p.contains(QLatin1Char('?')) ||
+            p.contains(QLatin1Char('['))) {
+            QRegularExpression re(QRegularExpression::wildcardToRegularExpression(p));
+            if (kPathCase == Qt::CaseInsensitive)
+                re.setPatternOptions(QRegularExpression::CaseInsensitiveOption);
+            globs_.append(re);
+        } else {
+            exact_.append(p);
+        }
+    }
+}
+
+bool NameFilter::matches(const QString &name) const {
+    if (exact_.contains(name, kPathCase)) return true;
+    for (const QRegularExpression &re : globs_)
+        if (re.match(name).hasMatch()) return true;
+    return false;
+}
+
+bool looksBinary(const QByteArray &head) {
+    return head.left(kBinarySniffBytes).contains('\0');
+}
+
 int naturalCompare(const QString &a, const QString &b) {
     const qsizetype na = a.size(), nb = b.size();
     qsizetype i = 0, j = 0;

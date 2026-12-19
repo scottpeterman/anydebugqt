@@ -54,6 +54,7 @@ class ProjectTree;
 class QLabel;
 class QPushButton;
 class FindBar;
+class FindInFilesPanel;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -114,6 +115,17 @@ public:
     // Reload / Keep Mine on the bar, for a conflicted tab; Close / Keep for a
     // deleted one.
     void resolveDiskBar(acedqt::EditorWidget *ed, bool takeDisk);
+
+    // Edit → Find in Files: the Find tab in the bottom panel, opened (made on
+    // first use) with the editor's one-line selection in its field, which is
+    // then searched at once. Without a selection the field keeps its text
+    // and takes the focus. Searches the project; without one, the folder of
+    // the file in front.
+    void showFindInFiles();
+    FindInFilesPanel *findInFilesPanel() const { return findFiles_; }
+    // Where Find in Files searches now; empty with neither a project nor a
+    // saved file in front.
+    QString searchRoot() const;
 
     // The editor's right-click menu at a viewport point, built but not shown.
     // In the text: Run / Debug the file, the clipboard, Toggle Comment, Go to
@@ -511,6 +523,8 @@ private:
     QAction *findNextAct_ = nullptr;
     QAction *findPrevAct_ = nullptr;
     FindBar *findBar_ = nullptr;
+    FindInFilesPanel *findFiles_ = nullptr;  // made on first use
+    QAction *findInFilesAct_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;
     QAction *stepIntoLibAct_ = nullptr;

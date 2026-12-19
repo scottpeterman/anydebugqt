@@ -5,6 +5,8 @@
 // mainwindow_p.h for what they share.
 #include "mainwindow_p.h"
 
+#include "findinfiles.h"
+
 void MainWindow::appendConsole(const QString &text, bool isError) {
     appendTo(console_, text, isError);
 }
@@ -158,7 +160,7 @@ void MainWindow::closePanelTab(int index) {
         return;
     }
     if (w == problems_) return;
-    if (w == refs_) {
+    if (w == refs_ || (w && w == findFiles_)) {
         panel_->removeTab(index);
         return;
     }

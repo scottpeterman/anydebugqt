@@ -22,6 +22,8 @@
 #include "mainwindow.h"
 #include "splash.h"
 
+#include <QStatusBar>
+
 #ifndef PYBENCHIDE_VERSION
 #define PYBENCHIDE_VERSION "dev"
 #endif
@@ -87,11 +89,9 @@ int main(int argc, char **argv) {
     // Up before the window is built: loading the grammars and restoring the
     // last project is the slow part of a start, most of all on a Pi.
     std::unique_ptr<Splash> splash;
-    int splashMs = 0;
     if (!cli.isSet(noSplash)) {
         AppSettings prefs;
         prefs.load();
-        splashMs = int(prefs.splashSeconds() * 1000);
         const QPixmap px = Splash::image(QGuiApplication::primaryScreen());
         if (prefs.splash() && !px.isNull()) {
             splash = std::make_unique<Splash>(px, QStringLiteral(PYBENCHIDE_VERSION));
@@ -126,7 +126,15 @@ int main(int argc, char **argv) {
     w.show();
     if (splash) {
         splash->setStatus(QObject::tr("Ready"));
-        splash->finishAfter(&w, splashMs);
+        // Don't show this at startup: written to settings.json, the one
+        // value changed.
+        QObject::connect(splash.get(), &Splash::dontShowAgain, &w, [&w] {
+            QString err;
+            if (!w.appSettings()->setSplash(false, &err))
+                w.statusBar()->showMessage(err, 10000);
+        });
+        // From here the window owns it, and it deletes itself on OK.
+        splash.release()->attachTo(&w);
     }
     return app.exec();
 }

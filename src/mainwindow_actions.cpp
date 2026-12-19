@@ -514,6 +514,11 @@ void MainWindow::buildEditMenu() {
         findBar_->show();
         findBar_->findPrevious();
     });
+    // Cmd+Shift+F on a Mac, Ctrl+Shift+F elsewhere, as both IDEs. Window-wide:
+    // it searches the project, not the tab in front.
+    findInFilesAct_ = edit->addAction(tr("Find in Fi&les..."), this, [this] { showFindInFiles(); });
+    findInFilesAct_->setObjectName("findInFiles");
+    findInFilesAct_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
     edit->addSeparator();
     // PyCharm's: Cmd+L on a Mac, Ctrl+G elsewhere (also VS Code's).
 #ifdef Q_OS_MACOS

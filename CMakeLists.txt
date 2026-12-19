@@ -109,6 +109,7 @@ add_library(pybenchide_lib STATIC
     src/mainwindow_actions.cpp
     src/mainwindow_debug.cpp
     src/mainwindow_editors.cpp
+    src/mainwindow_find.cpp
     src/mainwindow_language.cpp
     src/mainwindow_panel.cpp
     src/mainwindow_project.cpp
@@ -139,6 +140,8 @@ add_library(pybenchide_lib STATIC
     src/editcommands.h
     src/findbar.cpp
     src/findbar.h
+    src/findinfiles.cpp
+    src/findinfiles.h
     src/filewatch.cpp
     src/filewatch.h
     src/appearance.cpp
@@ -236,6 +239,7 @@ if(PYBENCHIDE_BUILD_TESTS)
         tests/test_diskwatch.cpp
         tests/test_editmenu.cpp
         tests/test_find.cpp
+        tests/test_findinfiles.cpp
         tests/test_runs.cpp
         tests/test_editormenu.cpp
         tests/test_splash.cpp

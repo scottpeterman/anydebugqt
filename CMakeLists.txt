@@ -116,6 +116,9 @@ add_library(pybenchide_lib STATIC
     src/runinstance.h
     src/runprocess.cpp
     src/runprocess.h
+    src/splash.cpp
+    src/splash.h
+    resources/resources.qrc
     src/toolicons.cpp
     src/toolicons.h
     src/projecttree.cpp
@@ -227,6 +230,7 @@ if(PYBENCHIDE_BUILD_TESTS)
         tests/test_find.cpp
         tests/test_runs.cpp
         tests/test_editormenu.cpp
+        tests/test_splash.cpp
     )
     target_link_libraries(pybenchide_tests PRIVATE pybenchide_lib)
     target_compile_definitions(pybenchide_tests PRIVATE

@@ -1,5 +1,7 @@
 # pybenchide
 
+![PyBenchIDE, Python Development Workbench](resources/splash.png)
+
 A Python debugger and small IDE in a native C++/Qt window: Run and Debug side by side, breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
 
 [debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
@@ -99,10 +101,12 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
       "editor":   { "family": "Menlo", "size": 14 },
       "terminal": { "family": "", "size": 12 }
     },
-    "tools": { "python": "~/.pybenchide/tools/bin/python" }
+    "tools": { "python": "~/.pybenchide/tools/bin/python" },
+    "splash": true
   }
   ```
 
+- **Splash:** the mountain lion at launch, with the version and what is loading, for at least a second and a half; a click dismisses it. `"splash": false` in the same file, or `--no-splash` on the command line, starts without it.
 - **Tools interpreter:** `tools.python` in the same file is the Python that has debugpy and jedi-language-server (see Requirements). Saving a new one restarts the language server under it; the debugger uses it from the next run.
 
   A file that doesn't parse is reported in Messages and left as it is; the fonts already in use stay.
@@ -243,7 +247,7 @@ The script builds with the MSVC toolchain, deploys Qt into a self-contained fold
 ctest --test-dir build --output-on-failure
 ```
 
-There are 199 cases in one binary:
+There are 202 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
@@ -258,6 +262,7 @@ There are 199 cases in one binary:
 - Run and Debug side by side: a plain Run with no debugger loaded and stdin closed, a run and a paused debug run at once, the panes and the arrow following the selected run, Debug starting what the box or the tab in front shows while another run is paused (with and without a project), a breakpoint set while two debug runs go reaching both, rerunning a configuration that is running, closing a running tab, Run in a terminal tab, and the plain-run process on its own (exit codes, stderr, Stop).
 - Find and Replace: anyeditqt's find bar cases (stepping and wrapping, the count, bad regexes, the toggles, seeding from the selection, Replace only on a real match, Replace All as one undo step, refreshing on edits, Esc), plus read-only tabs refused, the bar following the tab in front and a disk reload, its keys bound to the editor tabs and the bar only, and no two live actions sharing a key.
 - The Edit menu: Toggle Comment (block indent, uncomment, selection kept, column-0 ends, blank lines, markers by mode), Duplicate Line or Selection, Go to Line parsing and Back, undo as one step, read-only tabs refused, the clipboard entries never taking keys from other widgets and editing a focused line edit, and the new keys bound to the editor tabs only.
+- The splash: the image compiled in and sized to the screen, the version and status drawn in the dark half, and the `splash` key in `settings.json`.
 - The editor's right-click menu: its entries for a Python file and for a text file, the caret following the click unless it lands in the selection, read-only tabs refusing the edits, Add to Watches and Evaluate taking the clicked dotted name (shortened in the label, whole in the watch), the breakpoint entry on the clicked row, the marker lane's own menu, and Run and Debug of the file with and without a project.
 - Files changed on disk: the watcher ignoring its own saves and same-content rewrites, following replace-by-rename and delete-then-recreate, and a recheck finding what no event reported; the window reloading a clean tab with its caret and breakpoints, Reload and Keep Mine on a modified one, a deleted file's tab, and a tab renamed in the tree.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
@@ -281,6 +286,7 @@ src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodif
 src/appsettings.*    ~/.pybenchide/settings.json: fonts and the tools interpreter, reloaded on save
 src/runconfigdialog.* Debug > Edit Run Configurations
 src/toolicons.*      the toolbar's icons, drawn with QPainter in light and dark sets
+src/splash.*         the launch splash; its image is resources/splash.png, compiled in
 src/evaluatedialog.* Debug > Evaluate Expression
 src/valueviewer.*    View Value, and the Quick Documentation window
 src/lspclient.*      LSP wire: jedi-language-server over stdio, JSON-RPC, initialize/shutdown

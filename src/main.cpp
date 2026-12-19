@@ -5,16 +5,22 @@
 //                                  in tabs, the first one current. With
 //                                  neither, the last project comes back.
 //   pybenchide --check             print what it found and exit (smoke test)
+//   pybenchide --no-splash         start without the splash ("splash": false
+//                                  in settings.json does the same)
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QLibraryInfo>
+#include <QScreen>
+#include <memory>
 #include <cstdio>
 
 #include "aced/grammar.h"
+#include "appsettings.h"
 #include "grammarpath.h"
 #include "mainwindow.h"
+#include "splash.h"
 
 #ifndef PYBENCHIDE_VERSION
 #define PYBENCHIDE_VERSION "dev"
@@ -58,6 +64,8 @@ int main(int argc, char **argv) {
     cli.addVersionOption();
     QCommandLineOption check("check", "Print the grammar corpus and Qt version, then exit.");
     cli.addOption(check);
+    QCommandLineOption noSplash("no-splash", "Start without the splash screen.");
+    cli.addOption(noSplash);
     cli.addPositionalArgument("paths", "A project folder, or Python files to open.",
                               "[folder | files...]");
     cli.process(app);
@@ -76,6 +84,20 @@ int main(int argc, char **argv) {
     FileOpenFilter fileOpen;
     app.installEventFilter(&fileOpen);
 
+    // Up before the window is built: loading the grammars and restoring the
+    // last project is the slow part of a start, most of all on a Pi.
+    std::unique_ptr<Splash> splash;
+    if (!cli.isSet(noSplash)) {
+        AppSettings prefs;
+        prefs.load();
+        const QPixmap px = Splash::image(QGuiApplication::primaryScreen());
+        if (prefs.splash() && !px.isNull()) {
+            splash = std::make_unique<Splash>(px, QStringLiteral(PYBENCHIDE_VERSION));
+            splash->show();
+            splash->setStatus(QObject::tr("Loading the editor and grammars..."));
+        }
+    }
+
     MainWindow w;
     fileOpen.window = &w;
     QStringList files;
@@ -86,6 +108,7 @@ int main(int argc, char **argv) {
         else
             files << a;
     }
+    if (splash) splash->setStatus(QObject::tr("Opening the project..."));
     if (!folder.isEmpty())
         w.openProject(folder);
     else if (files.isEmpty() && fileOpen.pending.isEmpty())
@@ -99,5 +122,9 @@ int main(int argc, char **argv) {
     for (const QString &f : files) w.openPath(f);
     if (!files.isEmpty()) w.openPath(files.first());
     w.show();
+    if (splash) {
+        splash->setStatus(QObject::tr("Ready"));
+        splash->finishAfter(&w, 1500);
+    }
     return app.exec();
 }

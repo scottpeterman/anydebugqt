@@ -28,7 +28,7 @@ Run the binary directly to see the case count that ctest hides on success:
 ./build/pybenchide_tests
 ```
 
-Expected output: `199 cases, 0 failures`. Pass a substring to run a subset, for example `./build/pybenchide_tests session`. `PYBENCHIDE_TIMES=1` prints each case's time, to find a slow one.
+Expected output: `202 cases, 0 failures`. Pass a substring to run a subset, for example `./build/pybenchide_tests session`. `PYBENCHIDE_TIMES=1` prints each case's time, to find a slow one.
 
 ## 3. Looking at the window
 
@@ -48,6 +48,7 @@ PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests step_into_library
 PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests runconfigs_screenshot
 PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests toolbar_shows
 PYBENCHIDE_SHOT=/tmp/shot ./build/pybenchide_tests runs_screenshot
+PYBENCHIDE_SHOT=/tmp/shot QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x1000x24" ./build/pybenchide_tests splash_draws
 PYBENCHIDE_SHOT=/tmp/shot QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1400x900x24" ./build/pybenchide_tests editor_menu_screenshot
 ```
 

@@ -138,7 +138,8 @@ bool AppSettings::load(QString *error) {
         const QJsonObject root{{"fonts", QJsonObject{{"ui", specJson({})},
                                                      {"editor", specJson({})},
                                                      {"terminal", specJson({})}}},
-                               {"tools", QJsonObject{{"python", ""}}}};
+                               {"tools", QJsonObject{{"python", ""}}},
+                               {"splash", true}};
         QSaveFile f(path_);
         if (f.open(QIODevice::WriteOnly)) {
             f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -146,6 +147,7 @@ bool AppSettings::load(QString *error) {
         }
         ui_ = editor_ = terminal_ = FontSpec{};
         toolsPython_.clear();
+        splash_ = true;
         watch();
         return true;
     }
@@ -181,10 +183,17 @@ bool AppSettings::load(QString *error) {
         if (error) *error = QDir::toNativeSeparators(path_) + ": " + err;
         return false;
     }
+    // Missing (a file from before 0.4.0) is on; anything but a bool is an error.
+    const QJsonValue splash = doc.object().value("splash");
+    if (!splash.isUndefined() && !splash.isNull() && !splash.isBool()) {
+        if (error) *error = QDir::toNativeSeparators(path_) + ": splash is not true or false";
+        return false;
+    }
     ui_ = ui;
     editor_ = editor;
     terminal_ = terminal;
     toolsPython_ = tools;
+    splash_ = splash.isBool() ? splash.toBool() : true;
     return true;
 }
 

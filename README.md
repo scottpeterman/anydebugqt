@@ -6,6 +6,8 @@ A Python debugger and small IDE in a native C++/Qt window: Run and Debug side by
 
 [debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
 
+**Renamed from anydebugqt** in 0.5.0. Settings now live in `~/.pybenchide/` and project settings in `.pybenchide/`; nothing is carried over from `~/.anydebug/` or `.anydebugqt/`, so set `tools.python` again (see Requirements). The old repository URL redirects here.
+
 ![pybenchide in dark mode, paused at a breakpoint inside summarise(), with a project open](screenshots/pybenchide-dark.png)
 
 ![The same session in light mode](screenshots/pybenchide-light.png)

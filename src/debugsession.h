@@ -27,6 +27,7 @@
 // as an exited event. The adapter's own stderr comes out of output() too.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
 #include <QProcess>
@@ -199,6 +200,10 @@ private:
     DapClient client_;
     QProcess process_;      // python -m debugpy.adapter; stdin/stdout carry DAP
     QTimer killTimer_;
+    // Stop waits here, briefly, for requests already sent to be answered
+    // before it sends the disconnect (see stop()).
+    QTimer drainTimer_;
+    QElapsedTimer drainClock_;
     QStringDecoder errDecoder_{QStringDecoder::Utf8};
     QString python_;
     QStringList exceptionFilters_{"uncaught"};

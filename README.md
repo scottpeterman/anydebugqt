@@ -94,8 +94,9 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 - **Files changed on disk:** after a `git pull`, a checkout, or an edit in another editor, an open tab with no unsaved changes reloads by itself and keeps its caret and breakpoints by line (a breakpoint past the new end of the file is dropped). A tab with unsaved changes is left as it is, under a yellow bar with **Reload** and **Keep Mine**; until one is chosen, Save asks before overwriting the newer file. A deleted file's tab is marked "(deleted)" and keeps its text, with **Close** and **Keep** on the bar; Save writes the file again, and if the file comes back (switching to a branch that has it), the tab reloads. Files are compared by content, so a save of your own or a checkout that rewrote the same bytes is not reported. Everything is checked again when the app comes back to the front.
 - **Bottom panel:** tabs along the bottom of the window. **Messages** has what pybenchide itself has to say (settings, the language server, a file it could not open). Each **run tab** has one configuration's stdout and stderr (stderr in red) and, for a debug run, a REPL line that evaluates in the selected frame while paused; its icon says whether it is running, paused or done. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
 - **Light and dark:** View → Appearance → System, Light or Dark, saved between runs. System keeps the native style and follows the desktop as it changes; Light and Dark switch to Qt's Fusion style so the whole window honours the choice. The editor and the terminals follow too.
+- **Settings:** File → Settings (Cmd+, on a Mac, where it is in the application menu; Ctrl+Alt+S elsewhere) has two tabs. **Global**: the tools interpreter, the interpreter used without a project, View → Appearance, the three fonts and the splash. **Project**: the project's interpreter and what the tree and Find in Files leave out. Each interpreter field has Browse (which keeps a venv's `bin/python` link rather than following it to the base Python) and a line under it saying what that interpreter is: its version, and whether debugpy and jedi-language-server import under it wherever it would have to run them. Apply and OK write `settings.json` and `project.json` and the window follows at once: fonts, the language server, the toolbar's Python box, the tree. Keys in `settings.json` that the dialog doesn't know are kept; a file that doesn't parse is reported and left alone.
 - **Recent:** File → Open Recent lists the last ten projects and files. The last project is reopened at launch unless File → Reopen Last Project at Startup is off, or you closed it with File → Close Project.
-- **Fonts:** `~/.pybenchide/settings.json` sets the font family and size for the app, the editor, and the terminals (Messages, the run tabs, the Debugger Log and the REPL line follow the terminal font). It is written with the defaults on first launch; View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
+- **Fonts:** `~/.pybenchide/settings.json` sets the font family and size for the app, the editor, and the terminals (Messages, the run tabs, the Debugger Log and the REPL line follow the terminal font). It is written with the defaults on first launch; File → Settings edits it, View → Open Settings File opens it in a tab, and saving it applies the change at once. An empty family or a size of 0 means the system's choice:
 
   ```json
   {
@@ -124,7 +125,7 @@ python3 -m venv ~/.pybenchide/tools
 ~/.pybenchide/tools/bin/pip install debugpy jedi-language-server
 ```
 
-Then set it in `~/.pybenchide/settings.json` (View → Open Settings File):
+Then set it as the tools interpreter in File → Settings → Global (Browse to it; the line under the field should show debugpy ✓ and jedi-language-server ✓), or in `~/.pybenchide/settings.json` (View → Open Settings File):
 
 ```json
 "tools": { "python": "~/.pybenchide/tools/bin/python" }
@@ -257,6 +258,7 @@ There are 202 cases in one binary:
 - Project tests: `.pybenchide/` round trips, the tree (ported from anyfileqt's folder-tree cases, plus files and exclusions), recent lists, and the window restoring a project and debugging from the tree.
 - The bottom panel: terminal tabs on real shells, venv activation, and Run in Terminal answering `input()`.
 - `settings.json`: defaults, fonts applied live, a broken file left alone.
+- File → Settings: `AppSettings::write()` keeping keys it does not edit, a `~/` path as written and a Windows path whole; the interpreter check against the test Python, a bare venv, a missing path and a relative path; the dialog's two tabs and its key, Apply writing `settings.json` and the window following (fonts, tools interpreter, appearance), Browse and the check naming what is missing, Cancel writing nothing, a broken file refused with OK staying open, the interpreter without a project reaching the Python box, and the project's interpreter and exclusions reaching `project.json`, the toolbar and the tree.
 - Library code: Step Into staying in user code by default, and with Step Into Library Code on, a site-packages module opened read-only under the library bar, greyed in the Call Stack, kept out of the workspace and recents, and unlocked by Edit Anyway.
 - The tools interpreter: a project venv with neither debugpy nor jedi-language-server installed is debugged (in its run tab and in a terminal tab) and gets completion and definitions from its own packages, with both tools running from `tools.python`.
 - Run configurations: `project.json` round trips, the Args box following the selection, Start running the selected configuration with another tab in front, a missing script, Debug from the tree, renames, and the Edit Configurations dialog.
@@ -282,7 +284,7 @@ src/runprocess.*     one plain run: the interpreter on the script, no debugger
 src/runinstance.*    a run configuration's tab and whichever of the two runs it
 src/mainwindow.*     editor tabs and the docks; turns the runs' signals into UI. One class,
                      its implementation split by area: mainwindow_{actions,debug,editors,
-                     find,language,panel,project,runs}.cpp, with mainwindow_p.h shared
+                     find,language,panel,project,runs,settings}.cpp, with mainwindow_p.h shared
 src/project.*        a folder as the project: .pybenchide/project.json and workspace.json
 src/projecttree.*    the Project tree, adapted from anyfileqt's navigation pane
 src/recents.*        File > Open Recent, in QSettings
@@ -291,6 +293,8 @@ src/findinfiles.*    Edit > Find in Files: the search on a worker thread, and th
 src/appearance.*     View > Appearance: System, Light, Dark, taken from anyeditqt
 src/terminaltab.*    a terminal tab: anytermqt's widget and pty session, unmodified
 src/appsettings.*    ~/.pybenchide/settings.json: fonts and the tools interpreter, reloaded on save
+src/settingsdialog.* File > Settings: the Global and Project tabs
+src/interpreterprobe.* what an interpreter is: its version, and whether debugpy and jedi-language-server import
 src/runconfigdialog.* Debug > Edit Run Configurations
 src/toolicons.*      the toolbar's icons, drawn with QPainter in light and dark sets
 src/splash.*         the launch splash; its image is resources/splash.png, compiled in

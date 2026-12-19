@@ -43,6 +43,7 @@
 #include "debugsession.h"
 #include "project.h"
 #include "runinstance.h"
+#include "settingsdialog.h"
 #include "terminaltab.h"
 
 class QAction;
@@ -253,6 +254,17 @@ public:
     // ~/.pybenchide/settings.json. Its fonts are applied when the window is
     // built and again whenever the file changes.
     AppSettings *appSettings() { return &settings_; }
+    // File > Settings: Global and Project tabs, opened (or brought forward)
+    // on `tab`. Not modal to the app, so the window keeps painting behind it;
+    // Apply and OK go through applySettings().
+    SettingsDialog *openSettingsDialog(int tab = 0);
+    SettingsDialog *settingsDialog() const { return settingsDialog_; }
+    // Writes and applies what the dialog holds: settings.json (fonts, tools
+    // interpreter, splash) through AppSettings::write(), the appearance, the
+    // interpreter without a project, and the project's interpreter and
+    // exclusions to project.json. False, with the reason, if settings.json
+    // could not be written; nothing else is changed then.
+    bool applySettings(SettingsDialog *d, QString *error);
     QFont editorFont() const;
     // The terminals, and the Console, Debugger log and REPL line with them.
     QFont terminalFont() const;
@@ -315,6 +327,9 @@ private:
     void loadSettings();
     void saveSettings();
     void loadAppRunSettings();
+    // settings.json was (re)loaded: fonts, and the language server when the
+    // tools interpreter changed.
+    void applyAppSettings();
     void captureWorkspace();
     void restoreWorkspace();
     void setWatches(const QStringList &expressions);
@@ -524,6 +539,7 @@ private:
     QAction *findPrevAct_ = nullptr;
     FindBar *findBar_ = nullptr;
     FindInFilesPanel *findFiles_ = nullptr;  // made on first use
+    QPointer<SettingsDialog> settingsDialog_;
     QAction *findInFilesAct_ = nullptr;
     QAction *newTermAct_ = nullptr;
     QAction *runInTermAct_ = nullptr;

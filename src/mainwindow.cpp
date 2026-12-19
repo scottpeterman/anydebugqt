@@ -120,12 +120,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     const bool settingsOk = settings_.load(&settingsError);
     QApplication::setFont(AppSettings::resolve(settings_.uiFontSpec(), baseUiFont_));
     connect(&settings_, &AppSettings::changed, this, [this] {
-        applyFonts();
-        // A new tools interpreter takes over the language server at once; the
-        // debugger picks it up at the next run.
-        if (settings_.toolsPython() != lspToolsPython_ &&
-            lang_.state() != LspClient::State::Stopped)
-            restartLanguageServer();
+        applyAppSettings();
         statusBar()->showMessage(tr("Settings reloaded"), 4000);
     });
     connect(&settings_, &AppSettings::loadFailed, this, [this](const QString &m) {

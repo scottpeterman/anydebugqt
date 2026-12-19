@@ -29,6 +29,17 @@ void MainWindow::buildActions() {
     });
     saveAct_->setShortcut(QKeySequence::Save);
     file->addSeparator();
+    // PyCharm's keys: Cmd+, on a Mac, where Qt moves it to the application
+    // menu as Settings..., and Ctrl+Alt+S elsewhere.
+    QAction *settingsAct = file->addAction(tr("Se&ttings..."), this, [this] { openSettingsDialog(); });
+    settingsAct->setObjectName("settings");
+    settingsAct->setMenuRole(QAction::PreferencesRole);
+#ifdef Q_OS_MACOS
+    settingsAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
+#else
+    settingsAct->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
+#endif
+    file->addSeparator();
     QAction *quit = file->addAction(tr("&Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
 
@@ -205,8 +216,8 @@ void MainWindow::buildActions() {
     QAction *openSettings = view->addAction(tr("Open &Settings File"), this,
                                             [this] { openPath(settings_.path()); });
     openSettings->setObjectName("openSettings");
-    openSettings->setToolTip(tr("~/.pybenchide/settings.json: fonts for the app, the editor "
-                                "and the terminals. Applied when saved."));
+    openSettings->setToolTip(tr("~/.pybenchide/settings.json, as text: everything File > "
+                                "Settings edits, and anything it does not. Applied when saved."));
     newTermAct_ = view->addAction(tr("New &Terminal"), this, [this] { newTerminal(); });
     newTermAct_->setObjectName("newTerminal");
     // Control on every platform, as VS Code's: on a Mac Qt::CTRL would be

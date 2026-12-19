@@ -148,6 +148,7 @@ bool AppSettings::load(QString *error) {
         }
         ui_ = editor_ = terminal_ = FontSpec{};
         toolsPython_.clear();
+        toolsPythonRaw_.clear();
         splashSeconds_ = kSplashSeconds;
         watch();
         return true;
@@ -205,8 +206,64 @@ bool AppSettings::load(QString *error) {
     editor_ = editor;
     terminal_ = terminal;
     toolsPython_ = tools;
+    toolsPythonRaw_ =
+        doc.object().value("tools").toObject().value("python").toString().trimmed();
     splashSeconds_ = seconds;
     return true;
+}
+
+AppSettings::Values AppSettings::values() const {
+    Values v;
+    v.ui = ui_;
+    v.editor = editor_;
+    v.terminal = terminal_;
+    v.toolsPython = toolsPythonRaw_;
+    v.splash = splash();
+    return v;
+}
+
+bool AppSettings::write(const Values &v, QString *error) {
+    if (v == values() && QFileInfo::exists(path_)) return true;
+    const QString shown = QDir::toNativeSeparators(path_);
+    QJsonObject root;
+    if (QFileInfo::exists(path_)) {
+        QFile in(path_);
+        if (!in.open(QIODevice::ReadOnly)) {
+            if (error) *error = QStringLiteral("cannot read %1: %2").arg(shown, in.errorString());
+            return false;
+        }
+        const QByteArray raw = in.readAll();
+        QJsonParseError pe{};
+        const QJsonDocument doc =
+            QJsonDocument::fromJson(hasNonJsonEscape(raw) ? literalBackslashes(raw) : raw, &pe);
+        if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+            if (error)
+                *error = QStringLiteral("%1 does not parse, so it was left alone; fix it "
+                                        "(View > Open Settings File) and try again")
+                             .arg(shown);
+            return false;
+        }
+        root = doc.object();
+    }
+    QJsonObject fonts = root.value("fonts").toObject();
+    fonts.insert("ui", specJson(v.ui));
+    fonts.insert("editor", specJson(v.editor));
+    fonts.insert("terminal", specJson(v.terminal));
+    root.insert("fonts", fonts);
+    QJsonObject tools = root.value("tools").toObject();
+    tools.insert("python", v.toolsPython.trimmed());
+    root.insert("tools", tools);
+    // A number of seconds from before stays while the splash stays on.
+    if (v.splash != splash() || !root.contains("splash")) root.insert("splash", v.splash);
+
+    QDir().mkpath(QFileInfo(path_).absolutePath());
+    QSaveFile f(path_);
+    const QByteArray out = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) {
+        if (error) *error = QStringLiteral("cannot write %1: %2").arg(shown, f.errorString());
+        return false;
+    }
+    return load(error);
 }
 
 bool AppSettings::setSplash(bool on, QString *error) {

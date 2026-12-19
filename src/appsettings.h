@@ -24,9 +24,9 @@
 // UI font for "ui", its fixed-width font for the other two. Sizes are in
 // points and may be fractional.
 //
-// There is no settings dialog yet, so the file is the interface: it is
-// written with the defaults the first time, View > Open Settings File opens
-// it in a tab, and the window applies a saved change at once. A file that
+// The file is the source of truth. It is written with the defaults the first
+// time; File > Settings edits it through write(), View > Open Settings File
+// opens it in a tab, and the window applies a saved change at once. A file that
 // does not parse is reported and left alone, never overwritten, and the
 // settings in force stay in force. Machine-local state (window layout,
 // recents) stays in QSettings; this file is for what a person edits.
@@ -65,6 +65,31 @@ public:
     FontSpec terminalFontSpec() const { return terminal_; }
     // tools.python as written, with a leading ~/ expanded. Empty: unset.
     QString toolsPython() const { return toolsPython_; }
+    // tools.python exactly as written, ~/ and all: what the dialog shows.
+    QString toolsPythonAsWritten() const { return toolsPythonRaw_; }
+
+    // Everything the Settings dialog edits, in one piece.
+    struct Values {
+        FontSpec ui;
+        FontSpec editor;
+        FontSpec terminal;
+        QString toolsPython;  // as written; ~/ is kept
+        bool splash = true;
+        bool operator==(const Values &o) const {
+            return ui.family == o.ui.family && ui.size == o.ui.size &&
+                   editor.family == o.editor.family && editor.size == o.editor.size &&
+                   terminal.family == o.terminal.family && terminal.size == o.terminal.size &&
+                   toolsPython == o.toolsPython && splash == o.splash;
+        }
+        bool operator!=(const Values &o) const { return !(*this == o); }
+    };
+    Values values() const;
+    // Writes `v` into the file and loads it back. Keys the dialog does not
+    // know (and a splash number, while splash stays on) are kept. The file is
+    // rewritten as formatted JSON, so a hand edit's spacing and key order are
+    // not; its values are. A file that does not parse is left alone and
+    // reported. Nothing is written when `v` is what is in force.
+    bool write(const Values &v, QString *error = nullptr);
     // "splash": the launch splash. true (the default) shows it, false turns
     // it off. It stays until OK now, not for a time; a number from before
     // that (0 to 30 seconds) still reads, 0 as off and anything else as on.
@@ -97,6 +122,7 @@ private:
     FontSpec editor_;
     FontSpec terminal_;
     QString toolsPython_;
+    QString toolsPythonRaw_;
     double splashSeconds_ = kSplashSeconds;
     QFileSystemWatcher watcher_;
     QTimer debounce_;

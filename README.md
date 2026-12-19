@@ -1,6 +1,6 @@
 # anydebugqt
 
-A Python debugger and small IDE in a native C++/Qt window: breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
+A Python debugger and small IDE in a native C++/Qt window: Run and Debug side by side, breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
 
 [debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
 
@@ -8,11 +8,19 @@ A Python debugger and small IDE in a native C++/Qt window: breakpoints, stepping
 
 ![The same session in light mode](screenshots/anydebugqt-light.png)
 
-Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, and the call stack. The toolbar holds the interpreter, the arguments, the run configuration and the debug controls. View → Appearance switches between dark and light.
+Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, the call stack, and the run's own tab in the bottom panel. The toolbar holds the interpreter, the arguments, the run configuration, then Run, Debug, Resume, Pause, Stop and the step buttons. View → Appearance switches between dark and light.
 
-Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built and tested on Linux and macOS.
+Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built, tested and packaged on Linux, macOS and Windows by CI; each [release](https://github.com/scottpeterman/anydebugqt/releases) has a tarball for Linux and zips for macOS and Windows. Python, debugpy and jedi-language-server are not in the packages (see Requirements).
 
 ## A tour
+
+**Run and Debug, side by side.** Run starts a script with no debugger in it; Debug starts it under debugpy. Each configuration gets its own tab in the bottom panel, and any number run at once: here `poller.py` keeps running under Run while `inventory` is paused under Debug. The panes follow whichever run's tab is in front; the status bar counts the others.
+
+![poller running under Run while inventory is paused under Debug](screenshots/anydebugqt-runs.png)
+
+**Right-click in the editor.** Run and Debug the file, the clipboard, Toggle Comment, Go to Definition and Find References, then the line's breakpoint, and Evaluate and Add to Watches on the name you clicked.
+
+![The editor's right-click menu on report while paused](screenshots/anydebugqt-editor-menu.png)
 
 **Run configurations.** The box beside Run and Debug says what they start, whichever tab is in front: the script, its parameters, working directory and interpreter, edited in Run/Debug Configurations and kept in the project.
 
@@ -218,6 +226,17 @@ Python and debugpy are not in the bundle. Started from Finder or the Dock, the a
 
 Licence texts for everything the binary carries go into `Contents/Resources`; see `THIRD_PARTY_NOTICES.md`.
 
+## Packaging (Windows)
+
+From an "x64 Native Tools Command Prompt for VS 2022" (it sets the variables that locate the MSVC runtime; a plain prompt with `cl.exe` on PATH builds, but the deployment then quietly leaves the runtime out):
+
+```bat
+scripts\bundle-windows.bat
+scripts\bundle-windows.bat --qt C:\Qt\6.10.3\msvc2022_64 --zip
+```
+
+The script builds with the MSVC toolchain, deploys Qt into a self-contained folder with the `windeployqt` from that same Qt (not whichever is on PATH), adds the MSVC runtime, the grammar corpus and the licence texts, and smoke-tests the folder with `anydebugqt --check`. `--zip` writes `dist\anydebugqt-<version>-windows-x64.zip`. Without `--qt` it uses `CMAKE_PREFIX_PATH`, then `Qt6_DIR`, then the newest `C:\Qt\6.*\msvc*_64`. As on the other platforms, Python and its tools are not in the folder: put debugpy and jedi-language-server in the interpreter named by `tools.python` in `%USERPROFILE%\.anydebug\settings.json`, or in the project's own.
+
 ## Tests
 
 ```bash
@@ -292,7 +311,7 @@ The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMA
 - **Run configurations:** no `-m module` runs, environment variables or `~` expansion in arguments yet (Phase 7).
 - **Squiggles:** a problem tints its whole row; underlining the exact range needs an API in anyeditqt.
 - **More linting:** jedi reports syntax errors only. Undefined names and unused imports need a second server such as `ruff server`.
-- **Platforms:** built and tested on Linux and macOS, and on Debian Bookworm arm64 in a container (see Raspberry Pi above). There is no Windows build script yet; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
+- **Platforms:** CI builds, tests and packages Linux, macOS and Windows, and it has been run by hand on all three and on Debian Bookworm arm64 in a container (see Raspberry Pi above). Windows sees the least daily use; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
 
 ## License
 

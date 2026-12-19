@@ -2,9 +2,7 @@
 
 PyCharm's debugger is the reference for how anydebugqt should feel. With anytermqt's terminal (Phase 2) and a language server (Phase 4) beside it, the debugger grows into a small Python IDE built from the same pieces: anyeditqt's editor, anyfileqt's tree, anytermqt's terminal. For every feature below, debugpy already does the work: the `initialize` response captured on the work Mac (debugpy 1.8.22) advertises each capability named here. What's left in each case is UI.
 
-Status as of 0.1.0+: breakpoints in the gutter, stepping, call stack, variables, watches, a REPL line, exception stops with type and message, Python run through `debugpy.adapter` over stdio, and a macOS bundle. Verified end to end on the work Mac against a live Arista through netmiko. Phases 1 (projects and recents) and 2 (the bottom panel) are built and tested in the sandbox; not yet tried on the Mac.
-
-Run and Debug side by side (Phase 6a, below) is built and tested in the sandbox; not yet tried on the Mac.
+Status as of 0.4.0: Phases 1 (projects and recents), 2 (the bottom panel and terminals), the parts of 3 in use (Evaluate Expression, View Value, hover values), 4's first stages (the language server: definition, references, diagnostics, completion, hover) and 6a (Run and Debug, several at once) are done, with most of 10 (the file watcher, the Edit menu, Find / Replace, the editor context menu). Builds and packages for Linux, macOS and Windows come from CI. In daily use on the work Mac against live devices through netmiko, and tried on Linux and Windows.
 
 Next, in this order: Phase 10 (editor basics: Find in Files; the file watcher, the Edit menu, Find / Replace and the editor context menu are done), then Phase 11 (new project and interpreters), then the rest of Phase 7. The debugger works; these are what make it usable all day without another editor open beside it.
 

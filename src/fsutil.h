@@ -47,6 +47,14 @@ private:
     QVector<QRegularExpression> globs_;
 };
 
+// Writes `bytes` to `path` through QSaveFile (a temporary file renamed over
+// the old one), so a reader never sees half a file. On Windows that rename
+// is refused while another process has the file open -- Defender or the
+// search indexer looking at a file just written -- so a failed attempt is
+// retried a few times over about three quarters of a second before giving
+// up. False, with the reason, if it still fails.
+bool saveFileAtomically(const QString &path, const QByteArray &bytes, QString *error = nullptr);
+
 // How much of a file the binary check reads.
 constexpr int kBinarySniffBytes = 8192;
 // A NUL in the first kBinarySniffBytes: what both PyCharm and VS Code use to

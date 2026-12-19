@@ -209,7 +209,9 @@ TEST(settings_json_set_splash_changes_only_that_value) {
     AppSettings a;
     QString err;
     CHECK(a.load(&err));
-    CHECK(a.setSplash(false, &err));
+    const bool set = a.setSplash(false, &err);
+    if (!set) std::fprintf(stderr, "  setSplash: %s\n", qPrintable(err));
+    CHECK(set);
     QByteArray want = before;
     want.replace("\"splash\":   2.5", "\"splash\":   false");
     CHECK(sf.read() == want);

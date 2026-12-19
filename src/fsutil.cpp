@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QSaveFile>
+#include <QThread>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -28,6 +30,27 @@ bool NameFilter::matches(const QString &name) const {
     if (exact_.contains(name, kPathCase)) return true;
     for (const QRegularExpression &re : globs_)
         if (re.match(name).hasMatch()) return true;
+    return false;
+}
+
+bool saveFileAtomically(const QString &path, const QByteArray &bytes, QString *error) {
+    QString why;
+    for (int attempt = 0, wait = 50; attempt < 5; ++attempt, wait *= 2) {
+        if (attempt > 0) QThread::msleep(static_cast<unsigned long>(wait / 2));
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly)) {
+            why = f.errorString();
+            continue;
+        }
+        if (f.write(bytes) != bytes.size()) {
+            why = f.errorString();
+            f.cancelWriting();
+            continue;
+        }
+        if (f.commit()) return true;
+        why = f.errorString();
+    }
+    if (error) *error = why;
     return false;
 }
 

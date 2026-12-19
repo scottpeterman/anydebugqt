@@ -114,6 +114,7 @@ add_library(pybenchide_lib STATIC
     src/mainwindow_panel.cpp
     src/mainwindow_project.cpp
     src/mainwindow_runs.cpp
+    src/mainwindow_settings.cpp
     src/mainwindow_p.h
     src/grammarpath.cpp
     src/grammarpath.h
@@ -144,6 +145,10 @@ add_library(pybenchide_lib STATIC
     src/findbar.h
     src/findinfiles.cpp
     src/findinfiles.h
+    src/interpreterprobe.cpp
+    src/interpreterprobe.h
+    src/settingsdialog.cpp
+    src/settingsdialog.h
     src/filewatch.cpp
     src/filewatch.h
     src/appearance.cpp
@@ -242,6 +247,7 @@ if(PYBENCHIDE_BUILD_TESTS)
         tests/test_editmenu.cpp
         tests/test_find.cpp
         tests/test_findinfiles.cpp
+        tests/test_settingsdialog.cpp
         tests/test_runs.cpp
         tests/test_editormenu.cpp
         tests/test_splash.cpp

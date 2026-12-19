@@ -19,6 +19,9 @@ namespace {
 // It normally goes in well under a second; the launcher it started kills the
 // script on its way out.
 constexpr int kKillAfterMs = 3000;
+// How long Stop waits for answers to requests already in flight before it
+// sends the disconnect anyway.
+constexpr int kDrainMs = 500;
 
 QVector<DebugSession::Variable> parseVariables(const QJsonArray &arr) {
     QVector<DebugSession::Variable> out;
@@ -82,6 +85,18 @@ DebugSession::DebugSession(QObject *parent) : QObject(parent) {
 #endif
     killTimer_.setSingleShot(true);
     killTimer_.setInterval(kKillAfterMs);
+    drainTimer_.setInterval(20);
+    connect(&drainTimer_, &QTimer::timeout, this, [this] {
+        const bool drained = client_.pendingCount() == 0;
+        if (!drained && drainClock_.elapsed() < kDrainMs) return;
+        drainTimer_.stop();
+        if (client_.isConnected() && process_.state() == QProcess::Running)
+            sendDisconnect(true);
+        else if (process_.state() != QProcess::NotRunning)
+            process_.kill();
+        else
+            finish();
+    });
     // The last resort, after kKillAfterMs with no clean exit: the script
     // first, then the adapter. Killing only the adapter would orphan the
     // script, which runs under debugpy's launcher, not under the adapter.
@@ -519,12 +534,26 @@ void DebugSession::stop() {
     if (state_ == State::Idle) return;
     // A script that already ended on its own was not stopped by anyone.
     if (!exited_) killed_ = true;
-    if (finishing_ && killTimer_.isActive()) return;  // already on its way out
+    // Already on its way out.
+    if (finishing_ && (killTimer_.isActive() || drainTimer_.isActive())) return;
     finishing_ = true;
     if (client_.isConnected() && process_.state() == QProcess::Running) {
-        // In this order: disconnect with terminateDebuggee; wait for its
-        // answer (or the adapter's exit) before closing the stream; kill only
-        // what is still running when the timer runs out.
+        // In this order: let requests already sent be answered; disconnect
+        // with terminateDebuggee; wait for its answer (or the adapter's exit)
+        // before closing the stream; kill only what is still running when the
+        // timer runs out.
+        //
+        // The first step because a request debugpy holds when the disconnect
+        // arrives (the scopes a breakpoint stop asks for, say) goes to a
+        // debuggee that is being ended, and debugpy prints a NoMoreMessages
+        // traceback for it -- often on Windows. finishing_ already keeps
+        // anything new from going out; this lets what is out come back, for
+        // up to kDrainMs.
+        if (client_.pendingCount() > 0 && !disconnectSent_) {
+            drainClock_.start();
+            drainTimer_.start();
+            return;
+        }
         sendDisconnect(true);
     } else if (process_.state() != QProcess::NotRunning) {
         process_.kill();
@@ -596,6 +625,7 @@ void DebugSession::killDebuggee() {
 void DebugSession::finish() {
     if (state_ == State::Idle) return;
     killTimer_.stop();
+    drainTimer_.stop();
     client_.disconnectFromAdapter();
     configured_ = false;
     threads_.clear();

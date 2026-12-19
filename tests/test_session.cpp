@@ -17,6 +17,7 @@
 #include <QTemporaryDir>
 
 #include <QJsonDocument>
+#include <QSet>
 #include <QJsonObject>
 #include <QProcess>
 
@@ -325,12 +326,25 @@ TEST(stop_sends_one_disconnect_and_nothing_after_it) {
     QStringList after;
     int disconnects = 0;
     bool stopping = false;
+    // A request still unanswered when the disconnect goes out is the race
+    // that made debugpy print the traceback: Stop waits for the answers first.
+    int unansweredAtDisconnect = -1;
+    QSet<int> unanswered;
     QObject::connect(s.client(), &DapClient::traffic, [&](bool outgoing, const QByteArray &json) {
-        if (!outgoing) return;
         const QJsonObject m = QJsonDocument::fromJson(json).object();
+        if (!outgoing) {
+            if (m.value("type").toString() == "response")
+                unanswered.remove(m.value("request_seq").toInt());
+            return;
+        }
         const QString cmd = m.value("command").toString();
-        if (cmd == "disconnect") ++disconnects;
-        else if (stopping) after << cmd;
+        if (cmd == "disconnect") {
+            ++disconnects;
+            unansweredAtDisconnect = int(unanswered.size());
+        } else {
+            unanswered.insert(m.value("seq").toInt());
+            if (stopping) after << cmd;
+        }
     });
     const QString script = fixture("sample.py");
     s.setBreakpoints(script, {11});
@@ -348,6 +362,7 @@ TEST(stop_sends_one_disconnect_and_nothing_after_it) {
     s.stop();
     CHECK(waitFor([&] { return rec.terminated; }, 10000));
     CHECK_EQ(disconnects, 1);
+    CHECK_EQ(unansweredAtDisconnect, 0);
     CHECK_EQ(after.join(QLatin1Char(',')).toStdString(), std::string());
     CHECK(waitFor([&] { return varsDone; }, 2000));  // answered, empty, not left hanging
     CHECK(!rec.out.contains("Traceback"));

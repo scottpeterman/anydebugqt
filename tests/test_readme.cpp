@@ -3,7 +3,8 @@
 // ANYDEBUG_SHOT=/path/prefix renders the README's feature screenshots from
 // the netdemo project (tests/fixtures/netdemo): <prefix>-terminal.png,
 // -completion.png, -hover.png, -references.png, -evaluate.png,
-// -hover-value.png and -runconfigs.png. Without it the case does nothing.
+// -hover-value.png, -runs.png, -editor-menu.png and -runconfigs.png.
+// Without it the case does nothing.
 //
 // Run it under Xvfb with QT_QPA_PLATFORM=xcb (README-Claude-Sandbox.md): the
 // shots are taken from the screen, not the window, so tooltips, the
@@ -16,6 +17,8 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
+#include <QPlainTextEdit>
 #include <QScreen>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -77,6 +80,12 @@ TEST(readme_feature_screenshots) {
     QFile(r + "/inventory.py").setPermissions(QFile::ReadOwner | QFile::WriteOwner);
     put(r + "/tests/test_inventory.py", "from inventory import summarise\n");
     put(r + "/README.md", "# netdemo\n");
+    // Polls the devices until stopped: the Run beside the paused debug run.
+    put(r + "/poller.py",
+        "import time\n"
+        "for i in range(1, 100000):\n"
+        "    print(f'poll {i}: 4 interfaces, 3 up', flush=True)\n"
+        "    time.sleep(0.5)\n");
 
     qputenv("SHELL", "/bin/bash");
     MainWindow w;
@@ -187,8 +196,33 @@ TEST(readme_feature_screenshots) {
         }
         d->raise();
         shoot(&w, shot + "-evaluate.png", QRect(0, 0, 1400, 860));
+        d->close();
+        for (QWidget *tw : QApplication::topLevelWidgets())
+            if (qobject_cast<ValueViewer *>(tw)) tw->close();
     }
-    w.stopDebugging();
+
+    // Run and Debug side by side: the poller under Run while inventory stays
+    // paused, inventory's tab in front with the panes on it.
+    {
+        RunInstance *inv = w.currentRun();
+        w.runFile(r + "/poller.py");
+        RunInstance *poller = w.runFor("poller");
+        waitFor([&] { return poller && poller->console->toPlainText().count("poll ") >= 4; }, 15000);
+        w.selectRun(inv);
+        w.openPath(r + "/inventory.py");
+        waitFor([&] { return w.variablesTree()->topLevelItemCount() > 0; }, 10000);
+        shoot(&w, shot + "-runs.png");
+    }
+
+    // The editor's right-click menu on report, while paused.
+    {
+        const QPoint vp = pointAt(ed, {21, 10});
+        std::unique_ptr<QMenu> m(w.buildEditorMenu(ed, vp));
+        m->popup(ed->viewport()->mapToGlobal(vp));
+        shoot(&w, shot + "-editor-menu.png");
+        m->close();
+    }
+    w.stopAll();
     waitFor([&] { return !w.isRunning(); }, 10000);
 
     // Run/Debug Configurations, over the window, with two configurations.

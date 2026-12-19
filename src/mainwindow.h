@@ -115,6 +115,18 @@ public:
     // deleted one.
     void resolveDiskBar(acedqt::EditorWidget *ed, bool takeDisk);
 
+    // The editor's right-click menu at a viewport point, built but not shown.
+    // In the text: Run / Debug the file, the clipboard, Toggle Comment, Go to
+    // Definition and Find References, then the debugger's Toggle Breakpoint,
+    // Evaluate Expression and Add to Watches. A click outside the selection
+    // first moves the caret there, as PyCharm and VS Code do, so every entry
+    // acts on what was clicked. In the marker lane: that row's breakpoint.
+    // The caller owns the menu.
+    QMenu *buildEditorMenu(acedqt::EditorWidget *ed, const QPoint &viewportPos);
+    // What Evaluate and Add to Watches act on: a one-line selection, or the
+    // dotted name at the caret. Empty when there is neither.
+    QString expressionAtCaret(acedqt::EditorWidget *ed) const;
+
     // Breakpoint rows (0-based) of one editor that are sent to the adapter:
     // enabled and unverified, not disabled.
     static QVector<int> breakpointLines(const acedqt::EditorWidget *ed);

@@ -1,6 +1,6 @@
 # anydebugqt
 
-A Python debugger and small IDE in a native C++/Qt window: breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
+A Python debugger and small IDE in a native C++/Qt window: Run and Debug side by side, breakpoints, stepping, variables, watches and Evaluate Expression, with completion, go to definition, find references and diagnostics from a language server, and terminals in the bottom panel.
 
 [debugpy](https://github.com/microsoft/debugpy), the debugger VS Code uses, does the debugging over the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). [jedi-language-server](https://github.com/pappasam/jedi-language-server) answers the questions about the code over the Language Server Protocol, run by the project's own interpreter so it knows the venv's packages. The editor is the widget from [anyeditqt](https://github.com/scottpeterman/anyeditqt), with its 198-language highlighting and folding, and the terminals are [anytermqt](https://github.com/scottpeterman/anytermqt)'s. PyCharm's debugger is the reference for how it should feel.
 
@@ -8,11 +8,19 @@ A Python debugger and small IDE in a native C++/Qt window: breakpoints, stepping
 
 ![The same session in light mode](screenshots/anydebugqt-light.png)
 
-Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, and the call stack. The toolbar holds the interpreter, the arguments, the run configuration and the debug controls. View → Appearance switches between dark and light.
+Paused at a breakpoint on its third pass through the loop: the Project tree on the left, the `report` dict opened in Variables, two watches, the call stack, and the run's own tab in the bottom panel. The toolbar holds the interpreter, the arguments, the run configuration, then Run, Debug, Resume, Pause, Stop and the step buttons. View → Appearance switches between dark and light.
 
-Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built and tested on Linux and macOS.
+Status: early, and in daily use on real network automation scripts (netmiko against live devices). Built, tested and packaged on Linux, macOS and Windows by CI; each [release](https://github.com/scottpeterman/anydebugqt/releases) has a tarball for Linux and zips for macOS and Windows. Python, debugpy and jedi-language-server are not in the packages (see Requirements).
 
 ## A tour
+
+**Run and Debug, side by side.** Run starts a script with no debugger in it; Debug starts it under debugpy. Each configuration gets its own tab in the bottom panel, and any number run at once: here `poller.py` keeps running under Run while `inventory` is paused under Debug. The panes follow whichever run's tab is in front; the status bar counts the others.
+
+![poller running under Run while inventory is paused under Debug](screenshots/anydebugqt-runs.png)
+
+**Right-click in the editor.** Run and Debug the file, the clipboard, Toggle Comment, Go to Definition and Find References, then the line's breakpoint, and Evaluate and Add to Watches on the name you clicked.
+
+![The editor's right-click menu on report while paused](screenshots/anydebugqt-editor-menu.png)
 
 **Run configurations.** The box beside Run and Debug says what they start, whichever tab is in front: the script, its parameters, working directory and interpreter, edited in Run/Debug Configurations and kept in the project.
 
@@ -76,6 +84,7 @@ jedi-language-server runs under the tools interpreter (`tools.python` in `settin
 
 - **Projects:** File → Open Folder makes a folder the project, as in VS Code and PyCharm. The Project tree on the left shows its files, folders first, and follows the active tab. Double-click opens a file. Right-click offers Debug 'x.py', New File, New Folder, Rename, Delete (to the trash), Copy Path and Reveal in Finder / Explorer. Runs use the project root as their working directory. Settings live in `.anydebugqt/` in the project (see below).
 - **Edit menu:** Undo, Redo, Cut, Copy, Paste and Select All (on whatever line edit has the focus, otherwise the editor), Indent and Unindent, **Toggle Comment** (Cmd+/ on a Mac, Ctrl+/ elsewhere), **Duplicate Line or Selection** (Cmd+D / Ctrl+D) and **Go to Line** (Cmd+L on a Mac, Ctrl+G elsewhere; `42` or `42:7`, and Navigate → Back returns). Toggle Comment uses the file type's marker: `#` for Python, shell and YAML, `!` for Cisco configs, `//`, `--` and so on; it comments a block at its smallest indent and uncomments it when every line is already commented. Each command is one undo step.
+- **Right-click in the editor:** Run and Debug the file (Python files; the same as the tree's: its configuration, added if needed, becomes the selected one), Cut, Copy, Paste, Select All, Toggle Comment, Go to Definition and Find References, then Add or Remove Breakpoint on that line, Evaluate and Add to Watches. Evaluate and Add to Watches name what they will use, the selection or the dotted name you clicked (`conn.host`); Evaluate needs a paused run, and a watch can be added any time. A right-click outside the selection moves the caret there first, as in PyCharm and VS Code. Entries that do not apply are greyed, and a read-only library tab refuses the edits and the runs. Right-click in the breakpoint lane for that line's breakpoint alone.
 - **Find and Replace:** Edit → Find (Cmd+F on a Mac, Ctrl+F elsewhere) and Replace (Cmd+R / Ctrl+R) open a bar under the editor, filled from the selected text. Every match is highlighted, with a count such as "3 of 17", and Match Case, Whole Word and regular expressions are toggles on the bar. Enter, the arrows, F3 and Shift+F3 (Cmd+G and Cmd+Shift+G on a Mac) step through them; Replace and All replace, each as one undo step, and on a very large file Replace All runs with a progress bar and Cancel. Esc closes the bar. The replacement is literal text: `$1` is not a capture group. The bar is anyeditqt's.
 - **Files changed on disk:** after a `git pull`, a checkout, or an edit in another editor, an open tab with no unsaved changes reloads by itself and keeps its caret and breakpoints by line (a breakpoint past the new end of the file is dropped). A tab with unsaved changes is left as it is, under a yellow bar with **Reload** and **Keep Mine**; until one is chosen, Save asks before overwriting the newer file. A deleted file's tab is marked "(deleted)" and keeps its text, with **Close** and **Keep** on the bar; Save writes the file again, and if the file comes back (switching to a branch that has it), the tab reloads. Files are compared by content, so a save of your own or a checkout that rewrote the same bytes is not reported. Everything is checked again when the app comes back to the front.
 - **Bottom panel:** tabs along the bottom of the window. **Messages** has what anydebugqt itself has to say (settings, the language server, a file it could not open). Each **run tab** has one configuration's stdout and stderr (stderr in red) and, for a debug run, a REPL line that evaluates in the selected frame while paused; its icon says whether it is running, paused or done. **Problems** and **References** are the language server's. **Terminal** tabs are local shells on anytermqt: + in the panel's corner, View → New Terminal, or Ctrl+Shift+`. Each opens in the project root with the project's venv activated.
@@ -217,13 +226,24 @@ Python and debugpy are not in the bundle. Started from Finder or the Dock, the a
 
 Licence texts for everything the binary carries go into `Contents/Resources`; see `THIRD_PARTY_NOTICES.md`.
 
+## Packaging (Windows)
+
+From an "x64 Native Tools Command Prompt for VS 2022" (it sets the variables that locate the MSVC runtime; a plain prompt with `cl.exe` on PATH builds, but the deployment then quietly leaves the runtime out):
+
+```bat
+scripts\bundle-windows.bat
+scripts\bundle-windows.bat --qt C:\Qt\6.10.3\msvc2022_64 --zip
+```
+
+The script builds with the MSVC toolchain, deploys Qt into a self-contained folder with the `windeployqt` from that same Qt (not whichever is on PATH), adds the MSVC runtime, the grammar corpus and the licence texts, and smoke-tests the folder with `anydebugqt --check`. `--zip` writes `dist\anydebugqt-<version>-windows-x64.zip`. Without `--qt` it uses `CMAKE_PREFIX_PATH`, then `Qt6_DIR`, then the newest `C:\Qt\6.*\msvc*_64`. As on the other platforms, Python and its tools are not in the folder: put debugpy and jedi-language-server in the interpreter named by `tools.python` in `%USERPROFILE%\.anydebug\settings.json`, or in the project's own.
+
 ## Tests
 
 ```bash
 ctest --test-dir build --output-on-failure
 ```
 
-There are 188 cases in one binary:
+There are 199 cases in one binary:
 
 - DAP framing tests, and client tests against a scripted fake adapter: out-of-order responses, events, reverse requests and dropped connections.
 - Session and window tests against a real debugpy, including Evaluate Expression, the variable context menus and View Value.
@@ -238,6 +258,7 @@ There are 188 cases in one binary:
 - Run and Debug side by side: a plain Run with no debugger loaded and stdin closed, a run and a paused debug run at once, the panes and the arrow following the selected run, Debug starting what the box or the tab in front shows while another run is paused (with and without a project), a breakpoint set while two debug runs go reaching both, rerunning a configuration that is running, closing a running tab, Run in a terminal tab, and the plain-run process on its own (exit codes, stderr, Stop).
 - Find and Replace: anyeditqt's find bar cases (stepping and wrapping, the count, bad regexes, the toggles, seeding from the selection, Replace only on a real match, Replace All as one undo step, refreshing on edits, Esc), plus read-only tabs refused, the bar following the tab in front and a disk reload, its keys bound to the editor tabs and the bar only, and no two live actions sharing a key.
 - The Edit menu: Toggle Comment (block indent, uncomment, selection kept, column-0 ends, blank lines, markers by mode), Duplicate Line or Selection, Go to Line parsing and Back, undo as one step, read-only tabs refused, the clipboard entries never taking keys from other widgets and editing a focused line edit, and the new keys bound to the editor tabs only.
+- The editor's right-click menu: its entries for a Python file and for a text file, the caret following the click unless it lands in the selection, read-only tabs refusing the edits, Add to Watches and Evaluate taking the clicked dotted name (shortened in the label, whole in the watch), the breakpoint entry on the clicked row, the marker lane's own menu, and Run and Debug of the file with and without a project.
 - Files changed on disk: the watcher ignoring its own saves and same-content rewrites, following replace-by-rename and delete-then-recreate, and a recheck finding what no event reported; the window reloading a clean tab with its caret and breakpoints, Reload and Keep Mine on a modified one, a deleted file's tab, and a tab renamed in the tree.
 - The language server against a real jedi-language-server: go to definition (into the standard library too), find references, incremental sync, diagnostics, and completion, signature help and hover typed with real key events.
 
@@ -281,7 +302,7 @@ The editor needed two additions to anyeditqt, both in its `EditorWidget`: the br
 
 The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMAP.md`. The main gaps today:
 
-- **Editing basics:** no right-click menu in the editor, and no Find in Files yet. Phase 10.
+- **Editing basics:** no Find in Files yet. Phase 10.
 - **New projects:** a project is a folder you open; there is no New Project dialog, interpreter picker or Create venv yet. Phase 11.
 
 - **Breakpoint options:** there is no UI yet for conditional breakpoints, hit counts or logpoints. debugpy supports all three.
@@ -290,7 +311,7 @@ The plan, phase by phase with PyCharm's debugger as the reference, is in `ROADMA
 - **Run configurations:** no `-m module` runs, environment variables or `~` expansion in arguments yet (Phase 7).
 - **Squiggles:** a problem tints its whole row; underlining the exact range needs an API in anyeditqt.
 - **More linting:** jedi reports syntax errors only. Undefined names and unused imports need a second server such as `ruff server`.
-- **Platforms:** built and tested on Linux and macOS, and on Debian Bookworm arm64 in a container (see Raspberry Pi above). There is no Windows build script yet; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
+- **Platforms:** CI builds, tests and packages Linux, macOS and Windows, and it has been run by hand on all three and on Debian Bookworm arm64 in a container (see Raspberry Pi above). Windows sees the least daily use; path comparison between the editor and debugpy's frames (drive-letter case) is the likeliest thing to need work there.
 
 ## License
 

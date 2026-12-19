@@ -88,6 +88,12 @@ bool rowHas(const EditorWidget *ed, LM kind, int row) {
     return std::binary_search(rows.begin(), rows.end(), row);
 }
 
+// Any kind of breakpoint on the row: verified, unverified or disabled.
+bool hasBreakpointAt(const EditorWidget *ed, int row) {
+    return rowHas(ed, LM::Breakpoint, row) || rowHas(ed, LM::UnverifiedBreakpoint, row) ||
+           rowHas(ed, LM::DisabledBreakpoint, row);
+}
+
 }  // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
@@ -930,6 +936,11 @@ EditorWidget *MainWindow::openPath(const QString &path) {
     });
     connect(ed, &EditorWidget::markerLaneClicked, this,
             [this, ed](int row, Qt::KeyboardModifiers) { toggleBreakpoint(ed, row); });
+    connect(ed, &EditorWidget::contextMenuRequested, this,
+            [this, ed](const QPoint &viewportPos, const QPoint &globalPos) {
+                std::unique_ptr<QMenu> menu(buildEditorMenu(ed, viewportPos));
+                if (menu) menu->exec(globalPos);
+            });
     connect(ed, &EditorWidget::lineMarkersChanged, this, [this, ed] { onMarkersChanged(ed); });
     connect(ed, &EditorWidget::modifiedChanged, this, [this, ed](bool) {
         updateTabLabel(ed);
@@ -2251,6 +2262,117 @@ void MainWindow::buildEditMenu() {
           [this] { goToLineDialog(); });
 }
 
+QString MainWindow::expressionAtCaret(EditorWidget *ed) const {
+    if (!ed) return QString();
+    if (ed->hasSelection()) {
+        const aced::Range r = ed->selection();
+        if (r.start.row != r.end.row) return QString();  // a watch is one line
+        return QString::fromStdString(ed->document()->textInRange(r)).trimmed();
+    }
+    const aced::Position c = ed->cursor();
+    if (c.row < 0 || c.row >= ed->document()->lineCount()) return QString();
+    return expressionAt(ed->document()->line(c.row), c.column);
+}
+
+QMenu *MainWindow::buildEditorMenu(EditorWidget *ed, const QPoint &viewportPos) {
+    if (!ed) return nullptr;
+    auto *menu = new QMenu(this);
+    menu->setObjectName("editorMenu");
+    const QString path = pathOf(ed);
+    const bool library = libraryEditors_.contains(ed);
+    const DebugSession *paused = pausedSession();
+
+    // The marker lane: the row's breakpoint, and nothing that acts on text.
+    const int laneRow = ed->markerLaneRowAt(QPointF(viewportPos));
+    if (laneRow >= 0) {
+        const bool has = hasBreakpointAt(ed, laneRow);
+        QAction *bp = menu->addAction(has ? tr("Remove Breakpoint") : tr("Add Breakpoint"), this,
+                                      [this, ed, laneRow] { toggleBreakpoint(ed, laneRow); });
+        bp->setObjectName("menuLaneBreakpoint");
+        bp->setIcon(toolicons::icon(toolicons::Kind::Breakpoint, dark_));
+        return menu;
+    }
+
+    // Act on what was clicked: inside the selection keeps it; anywhere else
+    // puts the caret there first, as PyCharm and VS Code do.
+    const aced::Position at = ed->positionForPoint(QPointF(viewportPos));
+    if (!(ed->hasSelection() && ed->selection().contains(at))) ed->setCursor(at);
+    if (tabs_->currentWidget() != ed) tabs_->setCurrentWidget(ed);
+    ed->setFocus(Qt::OtherFocusReason);
+    syncEditActions();  // the clipboard entries' state, for this editor
+    updateActions();
+
+    // Run and Debug this file, as the tree's menu does: its configuration,
+    // added if it has none, becomes the selected one.
+    if (LanguageService::isPythonPath(path)) {
+        const QString name = QFileInfo(path).fileName();
+        QAction *run = menu->addAction(tr("Run '%1'").arg(name), this,
+                                       [this, path] { runFile(path); });
+        run->setObjectName("menuRunFile");
+        run->setIcon(toolicons::icon(toolicons::Kind::Start, dark_));
+        QAction *dbg = menu->addAction(tr("Debug '%1'").arg(name), this,
+                                       [this, path] { debugFile(path); });
+        dbg->setObjectName("menuDebugFile");
+        dbg->setIcon(toolicons::icon(toolicons::Kind::Debug, dark_));
+        // Library code is not this project's to run.
+        run->setEnabled(!library);
+        dbg->setEnabled(!library);
+        menu->addSeparator();
+    }
+
+    // The Edit menu's own actions, so keys, state and behaviour match.
+    for (QAction *a : {cutAct_, copyAct_, pasteAct_}) menu->addAction(a);
+    menu->addSeparator();
+    menu->addAction(selectAllAct_);
+    menu->addAction(commentAct_);
+
+    if (LanguageService::isPythonPath(path)) {
+        menu->addSeparator();
+        const bool ls = lang_.state() == LspClient::State::Ready;
+        QAction *def = menu->addAction(gotoDefAct_->text(), this, [this, ed] {
+            goToDefinition(ed, ed->cursor());
+        });
+        def->setObjectName("menuGoToDefinition");
+        def->setShortcut(gotoDefAct_->shortcut());
+        def->setEnabled(ls);
+        QAction *refs = menu->addAction(refsAct_->text(), this, [this, ed] {
+            findReferences(ed, ed->cursor());
+        });
+        refs->setObjectName("menuFindReferences");
+        refs->setShortcut(refsAct_->shortcut());
+        refs->setEnabled(ls);
+    }
+
+    menu->addSeparator();
+    const int row = ed->cursor().row;
+    const bool hasBp = hasBreakpointAt(ed, row);
+    QAction *bp = menu->addAction(hasBp ? tr("Remove Breakpoint") : tr("Add Breakpoint"), this,
+                                  [this, ed, row] { toggleBreakpoint(ed, row); });
+    bp->setObjectName("menuToggleBreakpoint");
+    bp->setShortcut(bpAct_->shortcut());
+    bp->setIcon(toolicons::icon(toolicons::Kind::Breakpoint, dark_));
+
+    // The expression these two act on, in their text, so it is clear what
+    // was picked up; cut short when long.
+    const QString expr = expressionAtCaret(ed);
+    const QString shown = expr.size() > 40 ? expr.left(37) + QStringLiteral("...") : expr;
+    QAction *eval = menu->addAction(
+        expr.isEmpty() ? tr("Evaluate Expression...") : tr("Evaluate '%1'...").arg(shown), this,
+        [this] { openEvaluate(); });
+    eval->setObjectName("menuEvaluate");
+    eval->setShortcut(evalAct_->shortcut());
+    eval->setEnabled(paused != nullptr);  // the dialog takes it from the caret
+    QAction *watch = menu->addAction(
+        expr.isEmpty() ? tr("Add to Watches") : tr("Add '%1' to Watches").arg(shown), this,
+        [this, expr] {
+            addWatch(expr);
+            statusBar()->showMessage(tr("Added to Watches: %1").arg(expr), 4000);
+        });
+    watch->setObjectName("menuAddWatch");
+    watch->setEnabled(!expr.isEmpty());  // a watch can wait for the next pause
+    return menu;
+}
+
 // Greyed out says something: Cut with nothing selected would do nothing.
 void MainWindow::syncEditActions() {
     if (QLineEdit *le = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
@@ -2869,13 +2991,10 @@ EvaluateDialog *MainWindow::openEvaluate(const QString &expression) {
     }
     QString prefill;
     if (EditorWidget *ed = currentEditor()) {
-        if (ed->hasSelection()) {
-            prefill = QString::fromStdString(ed->document()->textInRange(ed->selection())).trimmed();
-        } else {
-            const aced::Position c = ed->cursor();
-            if (c.row >= 0 && c.row < ed->document()->lineCount())
-                prefill = expressionAt(ed->document()->line(c.row), c.column);
-        }
+        // The dialog takes a selection over several lines too: statements run.
+        prefill = ed->hasSelection()
+                      ? QString::fromStdString(ed->document()->textInRange(ed->selection())).trimmed()
+                      : expressionAtCaret(ed);
     }
     // Keep what is there when the editor offers nothing, as PyCharm does.
     if (!prefill.isEmpty() || evalDialog_->expression().isEmpty())

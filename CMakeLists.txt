@@ -13,7 +13,7 @@
 #   cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_ANYEDITQT=/path/to/anyeditqt
 
 cmake_minimum_required(VERSION 3.21)
-project(anydebugqt VERSION 0.3.0 LANGUAGES C CXX)
+project(anydebugqt VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -226,6 +226,7 @@ if(ANYDEBUG_BUILD_TESTS)
         tests/test_editmenu.cpp
         tests/test_find.cpp
         tests/test_runs.cpp
+        tests/test_editormenu.cpp
     )
     target_link_libraries(anydebug_tests PRIVATE anydebug_lib)
     target_compile_definitions(anydebug_tests PRIVATE

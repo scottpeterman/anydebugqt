@@ -106,6 +106,14 @@ add_library(pybenchide_lib STATIC
     src/debugsession.h
     src/mainwindow.cpp
     src/mainwindow.h
+    src/mainwindow_actions.cpp
+    src/mainwindow_debug.cpp
+    src/mainwindow_editors.cpp
+    src/mainwindow_language.cpp
+    src/mainwindow_panel.cpp
+    src/mainwindow_project.cpp
+    src/mainwindow_runs.cpp
+    src/mainwindow_p.h
     src/grammarpath.cpp
     src/grammarpath.h
     src/project.cpp
